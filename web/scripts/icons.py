@@ -5,7 +5,7 @@
     python3 scripts/icons.py
 
 图标写在源码里 `<Icon name="settings" />`，脚本扫 src/ 收集名字，重新生成：
-    public/fonts/material-symbols.woff2   子集（约 20 KB，含 FILL 轴）
+    src/assets/material-symbols.woff2     子集（约 20 KB，含 FILL 轴）
     src/lib/icons.js                      name -> 字符
 
 名字拼错、或全量字体里没有这个图标，脚本直接报错退出。
@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
-OUT_FONT = ROOT / "public" / "fonts" / "material-symbols.woff2"
+OUT_FONT = ROOT / "src" / "assets" / "material-symbols.woff2"
 OUT_MAP = SRC / "lib" / "icons.js"
 CACHE = Path.home() / ".cache" / "mt-icons" / "material-symbols-outlined.woff2"
 CDN = "https://cdn.jsdelivr.net/npm/material-symbols@0.49.0/material-symbols-outlined.woff2"

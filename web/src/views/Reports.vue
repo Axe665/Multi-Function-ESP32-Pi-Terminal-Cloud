@@ -202,7 +202,8 @@ const budget = computed(() => health.value?.api_budget ?? 0)
         <h2>任务分布</h2>
         <span class="meta">{{ list.length }} 份报告</span>
       </div>
-      <ChartBox :option="taskOption" height="180px" label="报告任务分布" />
+      <ChartBox :option="taskOption" height="180px" label="报告任务分布"
+                :empty="!byTask.length" empty-text="还没有报告任务" />
     </section>
 
     <section class="md-card span-6">

@@ -13,6 +13,8 @@
 
 ![暗色总览](docs/screenshots/dark-overview.png)
 
+![管理员登录](docs/screenshots/login-dark.png)
+
 截图按 1900×1040 截；亮色是默认，暗色走 `[data-theme="dark"]`，首次打开跟随系统。
 总览在 1900×1040 下整屏不滚动（`web/tests/smoke.mjs` 会拦）。
 
@@ -61,7 +63,7 @@ python3 -m pip install -r requirements.txt
 # 它们现在都要口令：口令写在 docker/.env，原生模式也从环境变量读
 export CLOUD_DB_PASSWORD=… CLOUD_REDIS_PASSWORD=…   # 与 docker/.env 里的一致
 docker compose -f docker/compose.yml up -d postgres redis
-./run.sh                       # 首次自动写入 3 个边 × 3 台设备 × 14 天演示数据
+./run.sh                       # 默认空库；要演示：CLOUD_DEMO=1 CLOUD_AUTOSEED=1 ./run.sh
 # http://127.0.0.1:8002
 ```
 
@@ -220,7 +222,8 @@ cd docker && docker compose up -d postgres
 - **模式 A 不能从接口切**：`POST /ai/reports` 的 `mode` 只有 `rules` 随时可用，`local`/`api` 要部署方设 `CLOUD_ALLOW_MODE_SWITCH=1`，否则 400 说明理由。
 - **总览重做**：首屏 6 块图（带边名的全网拓扑、近 7 天完整率、各边每日入库、指标覆盖、边在线率、告警 Top5）+ 右栏待处理与摘要；拓扑可缩放、设备悬停出名字。
 - **报告列表去重**：同 `(scope, scope_id, 周期, 任务)` 只返回最新一份。
-- **演示心跳**：没有真实上报的边由 `jobs.demo_heartbeat()` 每 15 分钟补一条收件记录，只动 `last_seen` 与 `reports`。
+- **演示心跳**：只有 `CLOUD_DEMO=1` 时，`is_demo` 边才由 `jobs.demo_heartbeat()`
+  每 15 分钟补一条收件记录，只动 `last_seen` 与 `reports`。默认关。
 - **边关掉群体分析后，这里只收到在线/健康计数**：边侧挡在 `/overview` 与词云，云不替它补，也不会凭空出现分设备走势。
 - **截图重截**：`docs/screenshots/` 是 1900×1040 的新版，README 里六页并排。
 
@@ -346,13 +349,14 @@ DURATION_H=72 ./scripts/bench/bench_72h.sh   # 72 h 健康与内存 → docs/ben
 | 性能基线 | 本机 `/overview` p95 200 ms、`pg_dump` 0.3 s；目标机 72 h 未测 |
 | Postgres 卷静态加密 | `scripts/setup_encrypted_volume.sh` 支持 loop 文件或真实块设备；默认仍是命名卷，生产要按脚本挂 LUKS 并把 `CLOUD_PGDATA` 指过去（本机只做了 `--dry-run`，没真格式化盘） |
 
-演示数据由 `cloud/seed.py` 生成，**不是真实上报**；接真机前清掉 `data/`。
+演示数据由 `cloud/seed.py` 生成，**不是真实上报**；默认不写入。要演示用
+`CLOUD_DEMO=1 CLOUD_AUTOSEED=1 ./run.sh`，清掉种子边用 `scripts/reset-demo.sh`。
 
 端侧（另一个仓）还缺 §3 的 data_schema / DB API v3、§4 的 HyperVisor 聚合与上报、
 §5.10 的 headless、§8 的 device_salt 与 L1-out；云这边收得到契约，但真实终端还发不出来。
 
 演示模式下，另外两个边由 `cloud/jobs.demo_heartbeat()` 每 15 分钟补一次收件记录，
-只更新 `last_seen` 与 `reports`，不改日聚合、不伪造告警。接真机时把 `CLOUD_DEMO=0` 关掉。
+只更新 `last_seen` 与 `reports`，不改日聚合、不伪造告警。接真机时保持 `CLOUD_DEMO=0`（现在的默认值）。
 
 ## 本机还能补的，和只能等硬件的
 

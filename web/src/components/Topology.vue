@@ -52,8 +52,10 @@ const option = computed(() => {
       itemStyle: { color: online ? t.line : t.axis },
       label: {
         show: true,
+        // 左右边名朝外、上下边名朝圆心；设备扇形单侧排开，避开标签所在的径向
         position: x >= 6 ? 'right' : x <= -6 ? 'left' : y >= 0 ? 'top' : 'bottom',
-        distance: 8, backgroundColor: t.border, padding: [2, 4], borderRadius: 3,
+        distance: 10,
+        backgroundColor: t.border, padding: [2, 6], borderRadius: 3,
       },
       _meta: e,
     })
@@ -64,9 +66,11 @@ const option = computed(() => {
 
     const kids = byEdge.get(e.edge_id) || []
     const k = Math.max(1, kids.length)
+    // 设备全部排在标签的一侧：不会盖住边名，也不会叠成一团
+    const spread = Math.min(0.36, 1.1 / Math.max(1, k))
     kids.forEach((d, j) => {
-      const a2 = ang + (j - (k - 1) / 2) * 0.42
-      const r2 = 78 + (j % 2) * 14
+      const a2 = ang + (j + 1.5) * spread
+      const r2 = 74 + (j % 3) * 12
       nodes.push({
         id: `device:${d.device_id}`, name: d.device_id, kind: 'device', edge_id: e.edge_id,
         device_id: d.device_id, x: x + Math.cos(a2) * r2, y: y + Math.sin(a2) * r2 * 0.55,

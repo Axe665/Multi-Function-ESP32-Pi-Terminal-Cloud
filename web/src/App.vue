@@ -3,8 +3,10 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { routes } from './router'
 import { useTheme } from './lib/theme'
+import { auth, checkAuth, logout } from './lib/auth'
 import BrandMark from './components/BrandMark.vue'
 import Icon from './components/Icon.vue'
+import LoginCard from './components/LoginCard.vue'
 
 const route = useRoute()
 const { theme, toggleTheme } = useTheme()
@@ -16,42 +18,6 @@ const navItems = routes
 const activeNav = computed(() => route.meta?.nav)
 const title = computed(() => route.meta?.title ?? '')
 
-// 管理员配了口令 + TOTP 时，先登录再渲染外壳（文档 §6.5）
-const auth = ref({ required: false, authed: true })
-const password = ref('')
-const code = ref('')
-const loginError = ref('')
-const loggingIn = ref(false)
-
-async function checkAuth() {
-  try {
-    const r = await fetch('/api/v1/auth/state')
-    if (r.ok) auth.value = await r.json()
-  } catch { /* 接口不可达时保持原状，让页面自己报错 */ }
-}
-
-async function login() {
-  loggingIn.value = true
-  loginError.value = ''
-  try {
-    const r = await fetch('/api/v1/auth/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ password: password.value, code: code.value }),
-    })
-    if (!r.ok) {
-      loginError.value = (await r.json().catch(() => ({}))).detail || '登录失败'
-      return
-    }
-    auth.value = { ...auth.value, authed: true }
-    window.location.reload()
-  } catch (e) {
-    loginError.value = e.message
-  } finally {
-    loggingIn.value = false
-  }
-}
-
 // 演示模式提示：数据由 mock 生成（文档 §8.5）
 const demo = ref(false)
 onMounted(async () => {
@@ -62,29 +28,15 @@ onMounted(async () => {
     if (r.ok) demo.value = Boolean((await r.json()).demo)
   } catch { /* 自检不可达时不挂提示 */ }
 })
+
+async function doLogout() {
+  await logout()
+  window.location.reload()
+}
 </script>
 
 <template>
-  <div v-if="auth.required && !auth.authed" class="login-wrap">
-    <form class="md-card login-card" @submit.prevent="login">
-      <BrandMark variant="cloud" />
-      <h1>管理员登录</h1>
-      <p class="md-muted">口令 + 一次性验证码（TOTP）</p>
-      <label class="md-field">
-        <span>口令</span>
-        <input v-model="password" type="password" autocomplete="current-password" required />
-      </label>
-      <label class="md-field">
-        <span>验证码</span>
-        <input v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required />
-      </label>
-      <p v-if="loginError" class="md-muted" style="color: var(--md-error)">{{ loginError }}</p>
-      <button class="md-btn" type="submit" :disabled="loggingIn">
-        {{ loggingIn ? '登录中…' : '登录' }}
-      </button>
-    </form>
-  </div>
-
+  <LoginCard v-if="auth.required && !auth.authed" variant="cloud" />
   <div v-else class="shell">
     <nav class="rail" aria-label="主导航">
       <RouterLink to="/" class="rail-brand" aria-label="Modular Terminal 云节点">
@@ -112,6 +64,15 @@ onMounted(async () => {
         <div class="appbar-actions">
           <slot name="appbar"></slot>
           <button
+            v-if="auth.required"
+            class="md-btn md-btn--icon"
+            aria-label="退出登录"
+            title="退出登录"
+            @click="doLogout"
+          >
+            <Icon name="logout" :size="24" />
+          </button>
+          <button
             class="md-btn md-btn--icon theme-toggle"
             :aria-label="theme === 'dark' ? '切到亮色' : '切到暗色'"
             :aria-pressed="theme === 'dark'"
@@ -129,21 +90,3 @@ onMounted(async () => {
     </div>
   </div>
 </template>
-
-<style scoped>
-.login-wrap {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: var(--space-5);
-  background: var(--md-surface);
-}
-.login-card {
-  width: min(380px, 100%);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-6);
-}
-.login-card h1 { font: var(--md-headline-small); }
-</style>

@@ -27,7 +27,7 @@ x-cloud: &cloud
     # 没配口令/令牌时管理接口默认 403；本机演示要显式打开
     CLOUD_DEMO_OPEN: ${CLOUD_DEMO_OPEN:-0}
     CLOUD_AI_MODE: ${CLOUD_AI_MODE:-local}
-    CLOUD_DEMO: ${CLOUD_DEMO:-1}
+    CLOUD_DEMO: ${CLOUD_DEMO:-0}
     # mDNS 交给宿主 Avahi（scripts/install_avahi.sh）；容器里广播的是容器 IP
     CLOUD_MDNS: ${CLOUD_MDNS:-0}
     CLOUD_BUILD: ${CLOUD_BUILD:-compose-dev}

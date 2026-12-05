@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 本地跑起来（单进程，不用 docker）：
 #   1. Postgres 与 Redis 已在跑（可以只起这两个容器：docker compose up -d postgres redis）
-#   2. ./run.sh        库是空的时候自动写 14 天演示数据
+#   2. ./run.sh        默认空库；要 14 天演示数据加 CLOUD_AUTOSEED=1
 # 生产部署见 docker/compose.yml（caddy + web + api + worker + postgres + redis）。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -18,7 +18,7 @@ store.init_db()
 print("db ok, edges =", len(store.edges()))
 PY
 
-if [ "${CLOUD_AUTOSEED:-1}" = "1" ]; then
+if [ "${CLOUD_AUTOSEED:-0}" = "1" ]; then
   python3 -m cloud.seed
 fi
 

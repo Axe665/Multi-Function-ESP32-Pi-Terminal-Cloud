@@ -63,6 +63,8 @@ jobs:
           CLOUD_AUTOSEED: "1"
           CLOUD_API: http://127.0.0.1:8002
           CLOUD_MDNS: "0"
+          # smoke 断言的是有数据的页面：显式开演示，不依赖默认值
+          CLOUD_DEMO: "1"
           # 管理接口默认 403；CI 的 smoke 是单机演示，显式打开
           CLOUD_DEMO_OPEN: "1"
         run: |
