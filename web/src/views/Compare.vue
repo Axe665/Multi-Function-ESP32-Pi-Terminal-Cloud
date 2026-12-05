@@ -109,7 +109,9 @@ const rows = computed(() => {
         <h2>{{ scope === 'edges' ? '跨边走势' : '跨设备走势' }}</h2>
         <span class="meta">{{ data?.metric }}，{{ (data?.days || []).length }} 天</span>
       </div>
-      <ChartBox :option="option" height="320px" label="归一化后的走势对比" />
+      <ChartBox :option="option" height="320px" label="归一化后的走势对比"
+                :empty="!series.length" empty-text="暂无可对比的数据"
+                empty-hint="先接入边与设备，等第一批日聚合到达。" />
     </section>
 
     <section class="md-card span-12">
@@ -122,6 +124,7 @@ const rows = computed(() => {
           <tr><th>{{ scope === 'edges' ? '边' : '设备' }}</th><th class="num">首日均值</th><th class="num">末日均值</th><th class="num">较首日</th><th class="num">最小 k</th></tr>
         </thead>
         <tbody>
+          <tr v-if="!rows.length"><td colspan="5" class="md-muted">暂无可对比的数据。</td></tr>
           <tr v-for="r in rows" :key="r.device_id || r.edge_id">
             <td>{{ r.name }}<div class="md-mono md-muted">{{ r.edge_id }}</div></td>
             <td class="num">{{ fmtNum(r.first?.value, 2) }}</td>

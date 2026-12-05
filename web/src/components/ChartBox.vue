@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
 import { useTheme } from '../lib/theme'
+import EmptyState from './EmptyState.vue'
 
 const props = defineProps({
   option: { type: Object, default: () => ({}) },
@@ -9,6 +10,10 @@ const props = defineProps({
   label: { type: String, default: '图表' },
   // 拓扑这类带交互状态（缩放/拖动）的图必须 merge；数据图 notMerge 免得残留旧序列
   merge: { type: Boolean, default: false },
+  // 没有序列时别留一张空坐标轴，暗色下看起来像渲染失败
+  empty: { type: Boolean, default: false },
+  emptyText: { type: String, default: '暂无数据' },
+  emptyHint: { type: String, default: '' },
 })
 
 const host = ref(null)
@@ -18,6 +23,10 @@ let observer = null
 
 function apply() {
   if (!chart) return
+  if (props.empty) {
+    chart.clear()
+    return
+  }
   const base = props.option || {}
   // tooltip 是 ECharts 自己画的，不读 CSS 变量；色值仍从 token 取，保持一处来源
   const css = getComputedStyle(document.documentElement)
@@ -48,6 +57,7 @@ onMounted(() => {
 })
 
 watch(() => props.option, apply, { deep: true })
+watch(() => props.empty, apply)
 watch(theme, apply)
 
 onBeforeUnmount(() => {
@@ -57,5 +67,29 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="host" :style="{ height, width: '100%' }" role="img" :aria-label="label"></div>
+  <div class="chart-shell" :style="{ height }">
+    <div ref="host" class="chart-host" role="img" :aria-label="label"></div>
+    <EmptyState
+      v-if="empty"
+      class="chart-empty"
+      :title="emptyText"
+      :hint="emptyHint"
+    />
+  </div>
 </template>
+
+<style scoped>
+.chart-shell {
+  position: relative;
+  width: 100%;
+}
+.chart-host {
+  width: 100%;
+  height: 100%;
+}
+.chart-empty {
+  position: absolute;
+  inset: 0;
+  background: var(--md-card-bg);
+}
+</style>

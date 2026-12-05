@@ -65,6 +65,8 @@ export function chartTokens(mode) {
     critical: read('--md-critical') || '#b3261e',
     notice: read('--md-notice') || '#8a5a00',
     area: rgb(line, theme.value === 'dark' ? 0.18 : 0.12),
+    // 大面积填充（热力/对比柱）别用满亮主色；暗色下尤其会压过标题
+    soft: mix(surface, line, theme.value === 'dark' ? 0.62 : 0.8),
     heat: [mix(surface, line, 0.12), mix(surface, line, 0.5), line],
     heatZ: [0, 1, 2, 3, 4, 5, 6].map((i) =>
       i <= 3 ? mix(cool, surface, i / 3) : mix(surface, warm, (i - 3) / 3),

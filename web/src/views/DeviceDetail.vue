@@ -139,11 +139,16 @@ const wordOption = computed(() => {
         <label class="md-field metric-pick">
           <span>指标</span>
           <select v-model="metric">
+            <option v-if="metric && !device.metrics.includes(metric)" :value="metric">
+              {{ label(metric) }}（{{ unit(metric) }}）
+            </option>
             <option v-for="m in device.metrics" :key="m" :value="m">{{ label(m) }}（{{ unit(m) }}）</option>
           </select>
         </label>
       </div>
-      <ChartBox :option="seriesOption" height="288px" :label="`${device.device_id} 趋势`" />
+      <ChartBox :option="seriesOption" height="288px" :label="`${device.device_id} 趋势`"
+                :empty="!series?.points?.length" empty-text="暂无趋势"
+                empty-hint="这台设备还没有可用的日聚合数据。" />
     </section>
 
     <section class="md-card span-4 card-trend">
@@ -152,7 +157,8 @@ const wordOption = computed(() => {
         <span class="meta">色深为当日均值</span>
       </div>
       <div class="chart-fill">
-        <ChartBox :option="heatOption" height="100%" :label="`${label(metric)} 按日聚合`" />
+        <ChartBox :option="heatOption" height="100%" :label="`${label(metric)} 按日聚合`"
+                  :empty="!heat?.cells?.length" empty-text="暂无按日聚合" />
       </div>
     </section>
 
@@ -162,7 +168,9 @@ const wordOption = computed(() => {
         <span class="meta">该边最近 7 天的建议用词</span>
       </div>
       <div class="chart-fill">
-        <ChartBox :option="wordOption" height="100%" label="建议文本词云" />
+        <ChartBox :option="wordOption" height="100%" label="建议文本词云"
+                  :empty="!words.length" empty-text="暂无词云"
+                  empty-hint="边还没有足够的上报文本可供分词。" />
       </div>
     </section>
 

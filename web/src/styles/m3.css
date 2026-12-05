@@ -273,7 +273,7 @@ h3 {
 
 @font-face {
   font-family: 'Material Symbols';
-  src: url('/fonts/material-symbols.woff2') format('woff2');
+  src: url('../assets/material-symbols.woff2') format('woff2');
   font-weight: 100 700;
   font-display: block;
 }
@@ -594,11 +594,33 @@ h3 {
   border: 0;
   border-radius: var(--md-shape-xs) var(--md-shape-xs) 0 0;
   border-bottom: 1px solid var(--md-on-surface-variant);
-  background: var(--md-surface-container-highest);
+  background-color: var(--md-surface-container-highest);
   color: var(--md-on-surface);
   font: var(--md-body-medium);
   transition: border-color var(--md-dur-short) var(--md-ease),
     background-color var(--md-dur-short) var(--md-ease);
+}
+
+/* 原生下拉在切主题时会沿用旧皮肤：去掉 UA 外观，箭头用 currentColor 画，
+   颜色只跟 token 走，不依赖浏览器对 color-scheme 的重绘时机。 */
+.md-field select {
+  appearance: none;
+  padding-right: calc(var(--space-4) + 22px);
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    calc(100% - 20px) calc(50% - 2px),
+    calc(100% - 14px) calc(50% - 2px);
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--md-primary);
+  color-scheme: inherit;
 }
 .md-field textarea {
   min-height: 96px;
@@ -613,7 +635,7 @@ h3 {
 .md-field input:hover,
 .md-field select:hover,
 .md-field textarea:hover {
-  background: color-mix(in srgb, var(--md-surface-container-highest) 88%, var(--md-on-surface));
+  background-color: color-mix(in srgb, var(--md-surface-container-highest) 88%, var(--md-on-surface));
 }
 .md-field input:focus,
 .md-field select:focus,

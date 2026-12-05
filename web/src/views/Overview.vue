@@ -275,7 +275,8 @@ function drillCover(p) {
         <span class="meta">2 小时内上报</span>
       </div>
       <div class="chart-fill">
-        <ChartBox :option="edgeOption" height="100%" label="各边在线设备比例" @click="router.push('/edges')" />
+        <ChartBox :option="edgeOption" height="100%" label="各边在线设备比例"
+                  :empty="!(o?.edges || []).length" empty-text="还没有边接入" @click="router.push('/edges')" />
       </div>
     </section>
 
@@ -285,7 +286,8 @@ function drillCover(p) {
         <span class="meta">合计 {{ fmtNum(o?.completeness_7d, 1) }}%</span>
       </div>
       <div class="chart-fill">
-        <ChartBox :option="completeOption" height="100%" label="近 7 天完整率" />
+        <ChartBox :option="completeOption" height="100%" label="近 7 天完整率"
+                  :empty="!(o?.completeness_days || []).length" empty-text="暂无完整率" />
       </div>
     </section>
 
@@ -295,7 +297,8 @@ function drillCover(p) {
         <span class="meta">行日聚合</span>
       </div>
       <div class="chart-fill">
-        <ChartBox :option="rowsOption" height="100%" label="各边每日入库条数" @click="router.push('/edges')" />
+        <ChartBox :option="rowsOption" height="100%" label="各边每日入库条数"
+                  :empty="!counts.length" empty-text="暂无入库记录" @click="router.push('/edges')" />
       </div>
     </section>
 
@@ -305,7 +308,8 @@ function drillCover(p) {
         <span class="meta">点柱子进设备详情</span>
       </div>
       <div class="chart-fill">
-        <ChartBox :option="coverOption" height="100%" :on-click="drillCover" label="各设备上报的指标数" />
+        <ChartBox :option="coverOption" height="100%" :on-click="drillCover" label="各设备上报的指标数"
+                  :empty="!devices.length" empty-text="还没有设备" />
       </div>
     </section>
 
@@ -315,7 +319,8 @@ function drillCover(p) {
         <span class="meta">最近 7 天，点条看审计</span>
       </div>
       <div class="chart-fill">
-        <ChartBox :option="alertsOption" height="100%" label="告警条数前五" @click="router.push('/privacy')" />
+        <ChartBox :option="alertsOption" height="100%" label="告警条数前五"
+                  :empty="!(o?.alerts_top || []).length" empty-text="没有告警" @click="router.push('/privacy')" />
       </div>
     </section>
 

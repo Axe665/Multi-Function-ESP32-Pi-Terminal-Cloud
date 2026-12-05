@@ -17,6 +17,7 @@ export const ICONS = {
   info: '\ue88e',
   insights: '\uf092',
   light_mode: '\ue518',
+  logout: '\ue9ba',
   open_in_new: '\ue89e',
   privacy_tip: '\uf0dc',
   refresh: '\ue5d5',
