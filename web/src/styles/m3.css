@@ -787,6 +787,29 @@ input[type='radio'] {
   color: var(--md-on-error-container);
 }
 
+/* 未设管理员口令：边用顶栏胶囊，云用页面上方窄条 */
+.auth-chip {
+  background: var(--md-notice-container);
+  color: var(--md-on-notice-container);
+  text-decoration: none;
+}
+.auth-warn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  padding: var(--space-2) var(--space-5);
+  background: var(--md-notice-container);
+  color: var(--md-on-notice-container);
+  border-bottom: 1px solid var(--md-outline-variant);
+  font: var(--md-body-small);
+}
+.auth-warn a {
+  margin-left: auto;
+  color: inherit;
+  font: var(--md-label-large);
+}
+
 /* ---------------------------------------------------------------- 严重度 */
 
 /* 只有异常用饱和色；正常状态保持中性，靠稀缺性让异常显眼 */

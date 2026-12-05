@@ -31,7 +31,7 @@ async function submit() {
     <form class="md-card login-card" @submit.prevent="submit">
       <BrandMark :variant="variant" />
       <h1>管理员登录</h1>
-      <p class="md-muted">口令 + 一次性验证码（TOTP）</p>
+      <p class="md-muted">口令{{ auth.totp ? ' + 一次性验证码（TOTP）' : '' }}</p>
       <label class="md-field">
         <span>口令</span>
         <input v-model="password" type="password" autocomplete="current-password" required />
@@ -40,9 +40,8 @@ async function submit() {
         <span>验证码</span>
         <input v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required />
       </label>
-      <p v-else class="md-muted">管理员未配置 TOTP，登录不可用。</p>
       <p v-if="loginError" class="login-error">{{ loginError }}</p>
-      <button class="md-btn" type="submit" :disabled="loggingIn || !auth.totp">
+      <button class="md-btn" type="submit" :disabled="loggingIn">
         {{ loggingIn ? '登录中…' : '登录' }}
       </button>
     </form>

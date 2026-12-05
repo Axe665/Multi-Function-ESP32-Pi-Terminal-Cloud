@@ -15,9 +15,9 @@ router = APIRouter(prefix="/api/v1")
 
 def admin_guard(request: Request,
                 authorization: str | None = Header(default=None)) -> None:
-    """放行只有三种：bearer 令牌、登录会话、或显式打开的演示开关。
+    """放行只有三种：bearer 令牌、登录会话、或没配任何凭据（本机/内网默认开放）。
 
-    以前「两个都没配」等于放行，默认部署就变成了任何人可读全库、可触发 AI 报告。
+    配了口令或令牌才开始拦；「没配」等于「不用鉴权」，和边仓一致。
     """
     if config.ADMIN_TOKEN and authorization == f"Bearer {config.ADMIN_TOKEN}":
         store.audit("admin", "auth.token", request.url.path, {})
@@ -28,13 +28,7 @@ def admin_guard(request: Request,
         raise HTTPException(401, "需要登录")
     if config.ADMIN_TOKEN:
         raise HTTPException(401, "需要管理员令牌")
-    if config.DEMO_OPEN:
-        return
-    raise HTTPException(
-        403,
-        "管理接口未配置鉴权：设置 CLOUD_ADMIN_PASSWORD 与 CLOUD_ADMIN_TOTP；"
-        "本机演示可显式设 CLOUD_DEMO_OPEN=1",
-    )
+    return
 
 
 def edge_guard(request: Request,
@@ -61,6 +55,37 @@ def edge_guard(request: Request,
 admin = [Depends(admin_guard)]
 
 
+@router.get("/auth/config", dependencies=admin)
+def auth_config() -> dict[str, Any]:
+    return auth.config_state()
+
+
+@router.get("/auth/totp", dependencies=admin)
+def auth_new_totp() -> dict[str, str]:
+    return auth.new_totp()
+
+
+@router.put("/auth/config", dependencies=admin)
+def auth_config_put(body: dict[str, Any], request: Request,
+                    response: Response) -> dict[str, Any]:
+    # 已经启用时必须报出当前口令：拿到一个会话不等于能换掉口令
+    if auth.required() and not auth.check_password(str(body.get("current") or "")):
+        raise HTTPException(401, "当前口令不正确")
+    try:
+        # totp 缺省 = 沿用现有密钥；显式传空串才是清除
+        totp = body.get("totp")
+        auth.set_credentials(str(body.get("password") or ""),
+                             None if totp is None else str(totp))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if auth.required():
+        # 口令变了，旧 cookie 的签名已经不匹配；给当前浏览器换一张新的
+        _set_session_cookie(request, response, auth.issue_session())
+    else:
+        response.delete_cookie(auth.COOKIE, path="/")
+    return auth.config_state()
+
+
 def _raw_hits(node: Any, path: str = "") -> list[str]:
     hits: list[str] = []
     if isinstance(node, dict):
@@ -80,6 +105,15 @@ def auth_state(request: Request) -> dict[str, Any]:
     return auth.state(request.cookies.get(auth.COOKIE))
 
 
+def _set_session_cookie(request: Request, response: Response, token: str) -> None:
+    # Caddy 在前面终止 TLS，容器里 request.url.scheme 恒为 http；
+    # api 端口没发布到宿主、只有 Caddy 连得到，所以 X-Forwarded-Proto 可信。
+    secure = (request.url.scheme == "https"
+              or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https")
+    response.set_cookie(auth.COOKIE, token, httponly=True, samesite="lax",
+                        secure=secure, max_age=auth.SESSION_TTL, path="/")
+
+
 @router.post("/auth/login")
 def auth_login(body: dict[str, Any], request: Request, response: Response) -> dict[str, Any]:
     # 失败计数按来源 IP 记；uvicorn 配了 --forwarded-allow-ips，XFF 是 Caddy 写的
@@ -89,12 +123,7 @@ def auth_login(body: dict[str, Any], request: Request, response: Response) -> di
     if not result["ok"]:
         # 锁定期间回 429，前端能显示还要等多久
         raise HTTPException(429 if result.get("wait") else 401, result["error"])
-    # Caddy 在前面终止 TLS，容器里 request.url.scheme 恒为 http；
-    # api 端口没发布到宿主、只有 Caddy 连得到，所以 X-Forwarded-Proto 可信。
-    secure = (request.url.scheme == "https"
-              or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https")
-    response.set_cookie(auth.COOKIE, result["token"], httponly=True, samesite="lax",
-                        secure=secure, max_age=auth.SESSION_TTL, path="/")
+    _set_session_cookie(request, response, result["token"])
     return {"ok": True}
 
 

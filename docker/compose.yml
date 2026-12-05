@@ -21,10 +21,10 @@ x-cloud: &cloud
     CLOUD_BACKUP_DIR: /backups
     CLOUD_EDGE_TOKEN: ${CLOUD_EDGE_TOKEN:-}
     CLOUD_ADMIN_TOKEN: ${CLOUD_ADMIN_TOKEN:-}
-    # 管理员登录：口令 + TOTP。留空等于没配，管理接口一律 403
+    # 管理员登录：网页「设置」里设更省事；这两项只在库里还没有凭据时当初始值
     CLOUD_ADMIN_PASSWORD: ${CLOUD_ADMIN_PASSWORD:-}
     CLOUD_ADMIN_TOTP: ${CLOUD_ADMIN_TOTP:-}
-    # 没配口令/令牌时管理接口默认 403；本机演示要显式打开
+    # 只放开 /api/v1/ingest/*：本机不用证书/令牌调上报时置 1，不影响管理接口
     CLOUD_DEMO_OPEN: ${CLOUD_DEMO_OPEN:-0}
     CLOUD_AI_MODE: ${CLOUD_AI_MODE:-local}
     CLOUD_DEMO: ${CLOUD_DEMO:-0}

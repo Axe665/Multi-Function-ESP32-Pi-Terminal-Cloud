@@ -1,11 +1,13 @@
-"""管理员登录：口令 + TOTP，会话是 HMAC 签名的 cookie。
+"""管理员登录：口令（+可选 TOTP），会话是 HMAC 签名的 cookie。
 
-单租户、一个管理员账号。没设口令时（本机演示）整个模块是空转，
-/api/v1/auth/state 会告诉前端「不需要登录」。
+单租户、一个管理员账号。凭据优先取设置页写进库里的那一行；库里没有这一行时
+才回落到环境变量；库里明确写了 NULL 就是「关闭登录」。没启用时整个模块空转，
+/api/v1/auth/state 会告诉前端「不需要登录」。与边仓 edge/auth.py 同构。
 """
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -19,6 +21,9 @@ from . import config, store
 COOKIE = "mt_session"
 SESSION_TTL = 12 * 3600
 STEP = 30  # TOTP 步长
+LABEL = "ModularTerminal-Cloud"
+ITERATIONS = 200_000
+MIN_PASSWORD = 8
 
 # 登录失败锁定：单 IP 10 分钟内错 5 次就等窗口过去；全站再留一个很宽的兜底。
 # 进程内记账够用（单容器单管理员），换 IP 重试也照样受限。
@@ -84,14 +89,112 @@ def verify_totp(secret: str, code: str, at: int | None = None, window: int = 1) 
     return totp_step(secret, code, at, window) is not None
 
 
-# ---------------------------------------------------------------- 会话
+# ---------------------------------------------------------------- 凭据
+
+def _db_row() -> dict[str, Any] | None:
+    return store.get_auth_config()
+
+
+def _creds() -> dict[str, Any] | None:
+    """当前生效的凭据；None = 不需要登录。"""
+    row = _db_row()
+    if row is not None:
+        if not row.get("password_hash"):
+            return None                      # 设置页里显式关闭，env 不再生效
+        return {"hash": row["password_hash"], "totp": row.get("totp_secret") or "",
+                "source": "db"}
+    if config.ADMIN_PASSWORD:
+        return {"plain": config.ADMIN_PASSWORD, "totp": config.ADMIN_TOTP or "",
+                "source": "env"}
+    return None
+
 
 def required() -> bool:
-    return bool(config.ADMIN_PASSWORD)
+    return _creds() is not None
 
+
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, ITERATIONS)
+    return f"pbkdf2_sha256${ITERATIONS}${_b64(salt)}${_b64(dk)}"
+
+
+def verify_hash(stored: str, password: str) -> bool:
+    try:
+        algo, rounds, salt, digest = stored.split("$")
+        if algo != "pbkdf2_sha256":
+            return False
+        want = base64.urlsafe_b64decode(digest + "=" * (-len(digest) % 4))
+        got = hashlib.pbkdf2_hmac("sha256", password.encode(),
+                                  base64.urlsafe_b64decode(salt + "=" * (-len(salt) % 4)),
+                                  int(rounds))
+    except (ValueError, binascii.Error):
+        return False
+    return hmac.compare_digest(got, want)
+
+
+def normalize_totp(secret: str) -> str:
+    """验证器里复制出来的密钥常带空格和小写，存之前统一成大写无空格。"""
+    return "".join((secret or "").split()).upper()
+
+
+def valid_totp(secret: str) -> bool:
+    s = normalize_totp(secret)
+    if len(s) < 16:
+        return False
+    try:
+        base64.b32decode(s + "=" * (-len(s) % 8))
+    except (binascii.Error, ValueError):
+        return False
+    return True
+
+
+def set_credentials(password: str, totp: str | None = None) -> None:
+    """设置页保存。password 为空 = 关闭登录并清掉 TOTP；totp 传 None = 沿用现有密钥。"""
+    if not password:
+        store.set_auth_config(None, None)
+        store.audit("admin", "auth.disable", "admin", {})
+        return
+    if len(password) < MIN_PASSWORD:
+        raise ValueError(f"口令至少 {MIN_PASSWORD} 位")
+    if totp is None:
+        totp = (_creds() or {}).get("totp", "")
+    totp = normalize_totp(totp)
+    if totp and not valid_totp(totp):
+        raise ValueError("TOTP 密钥不是合法的 base32")
+    store.set_auth_config(hash_password(password), totp or None)
+    # 换了密钥就把防重放的步号清零，否则新密钥会撞上旧步号
+    store.set_counter("admin_totp_step", 0)
+    store.audit("admin", "auth.update", "admin", {"totp": bool(totp)})
+
+
+def new_totp() -> dict[str, str]:
+    secret = secret_hint()
+    uri = (f"otpauth://totp/{LABEL}?secret={secret}"
+           f"&issuer=ModularTerminal")
+    return {"secret": secret, "uri": uri}
+
+
+def config_state() -> dict[str, Any]:
+    """设置页用：不返回任何密钥，只说现状。"""
+    c = _creds()
+    return {
+        "required": c is not None,
+        "totp": bool(c and c["totp"]),
+        "source": "none" if c is None else c["source"],
+        "disabled": c is None and _db_row() is not None,
+    }
+
+
+# ---------------------------------------------------------------- 会话
 
 def _sign(payload: str) -> str:
-    key = (config.SESSION_KEY or config.ADMIN_PASSWORD).encode()
+    c = _creds() or {}
+    key = (config.SESSION_KEY or c.get("hash") or c.get("plain") or "").encode()
     return hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()[:32]
 
 
@@ -116,13 +219,17 @@ def check_session(token: str | None, now: int | None = None) -> bool:
 
 
 def check_password(password: str) -> bool:
-    if not config.ADMIN_PASSWORD:
+    c = _creds()
+    if c is None:
         return True
-    return hmac.compare_digest(password, config.ADMIN_PASSWORD)
+    if "hash" in c:
+        return verify_hash(c["hash"], password)
+    return hmac.compare_digest(password, c["plain"])
 
 
 def login(password: str, code: str, ip: str = "") -> dict[str, Any]:
-    if not required():
+    c = _creds()
+    if c is None:
         return {"ok": True, "token": issue_session()}
     wait = locked_for(ip)
     if wait:
@@ -138,29 +245,28 @@ def login(password: str, code: str, ip: str = "") -> dict[str, Any]:
 
     if not check_password(password):
         return fail("bad_password", "口令不正确")
-    if not config.ADMIN_TOTP:
-        # 文档 §6.5：管理员账号 + TOTP；只配口令等于少一道因子
-        return fail("totp_missing", "管理员未配置 TOTP，已拒绝仅口令登录")
-    step = totp_step(config.ADMIN_TOTP, code)
-    if step is None:
-        return fail("bad_totp", "动态码不正确或已过期")
-    # 同一时间步只成功一次：抓到一个码也无法在 30 秒窗口里重放
-    if step <= int(store.counters().get("admin_totp_step", 0)):
-        return fail("totp_replay", "动态码已用过，等下一个再登录")
-    store.set_counter("admin_totp_step", step)
+    if c["totp"]:
+        step = totp_step(c["totp"], code)
+        if step is None:
+            return fail("bad_totp", "动态码不正确或已过期")
+        # 同一时间步只成功一次：抓到一个码也无法在 30 秒窗口里重放
+        if step <= int(store.counters().get("admin_totp_step", 0)):
+            return fail("totp_replay", "动态码已用过，等下一个再登录")
+        store.set_counter("admin_totp_step", step)
     _fails.pop(ip or "-", None)
     store.audit("admin", "auth.login", "admin", {"result": "ok", "ip": ip})
     return {"ok": True, "token": issue_session()}
 
 
 def state(token: str | None) -> dict[str, Any]:
+    c = _creds()
     return {
-        "required": required(),
-        "totp": bool(config.ADMIN_TOTP),
-        "authed": (not required()) or check_session(token),
+        "required": c is not None,
+        "totp": bool(c and c["totp"]),
+        "authed": c is None or check_session(token),
     }
 
 
 def secret_hint() -> str:
-    """首次部署时用来生成 TOTP 密钥；只打印到服务端日志，不进接口。"""
+    """生成一个 TOTP 密钥；首次部署和设置页的「生成」都用它。"""
     return base64.b32encode(os.urandom(10)).decode().rstrip("=")

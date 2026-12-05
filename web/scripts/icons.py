@@ -30,7 +30,7 @@ CDN = "https://cdn.jsdelivr.net/npm/material-symbols@0.49.0/material-symbols-out
 BASE = """
 dashboard hub devices settings compare_arrows summarize privacy_tip insights cable
 light_mode dark_mode refresh arrow_back arrow_forward chevron_right open_in_new
-check_circle warning error info close expand_more download search
+check_circle warning error info close expand_more download search lock_open
 """.split()
 
 USED = re.compile(r'<Icon\s+name="([a-z0-9_]+)"')
