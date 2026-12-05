@@ -25,6 +25,12 @@ from cloud.main import app  # noqa: E402
 SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"  # RFC 6238 的测试密钥
 
 
+def _clear_db() -> None:
+    """库里的凭据优先于 env，用例之间必须清干净。"""
+    with store.connect() as conn:
+        conn.execute("DELETE FROM auth_config")
+
+
 class TotpTest(unittest.TestCase):
     def test_rfc_vector(self):
         # RFC 6238 附录 B：T=59，SHA1，8 位 → 94287082
@@ -60,6 +66,7 @@ class GuardTest(unittest.TestCase):
 
     def setUp(self):
         self.client.cookies.clear()   # 用例之间不共享会话
+        _clear_db()
         config.ADMIN_PASSWORD = "correct horse"
         config.ADMIN_TOTP = SECRET
         config.ADMIN_TOKEN = ""
@@ -70,28 +77,13 @@ class GuardTest(unittest.TestCase):
         config.ADMIN_PASSWORD = ""
         config.ADMIN_TOTP = ""
         config.ADMIN_TOKEN = ""
+        _clear_db()
 
-    def test_default_deny_without_any_credential(self):
-        """什么都没配时不能放行：默认部署不该是「任何人可读全库」。"""
+    def test_default_open_without_any_credential(self):
+        """没配凭据时管理接口默认开放：本机/内网直接可读。"""
         config.ADMIN_PASSWORD = ""
         config.ADMIN_TOTP = ""
-        old = config.DEMO_OPEN
-        config.DEMO_OPEN = False
-        try:
-            r = self.client.get("/api/v1/overview")
-        finally:
-            config.DEMO_OPEN = old
-        self.assertEqual(r.status_code, 403)
-
-    def test_demo_open_allows_local_use(self):
-        config.ADMIN_PASSWORD = ""
-        config.ADMIN_TOTP = ""
-        old = config.DEMO_OPEN
-        config.DEMO_OPEN = True
-        try:
-            r = self.client.get("/api/v1/overview")
-        finally:
-            config.DEMO_OPEN = old
+        r = self.client.get("/api/v1/overview")
         self.assertNotIn(r.status_code, (401, 403))
 
     def test_protected_without_session(self):
@@ -112,17 +104,14 @@ class GuardTest(unittest.TestCase):
         r = self.client.post("/api/v1/auth/login", json={"password": "x", "code": "000000"})
         self.assertEqual(r.status_code, 401)
 
-    def test_password_only_is_rejected(self):
-        """文档 §6.5：管理员账号 + TOTP；只配口令时拒绝登录。"""
+    def test_password_only_login_works(self):
+        """TOTP 是可选的：只配口令也能登录。"""
         auth.reset_lockout()
         config.ADMIN_TOTP = ""
-        try:
-            r = self.client.post("/api/v1/auth/login",
-                                 json={"password": "correct horse", "code": ""})
-        finally:
-            auth.reset_lockout()
-        self.assertEqual(r.status_code, 401)
-        self.assertIn("TOTP", r.json()["detail"])
+        r = self.client.post("/api/v1/auth/login",
+                             json={"password": "correct horse", "code": ""})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotEqual(self.client.get("/api/v1/overview").status_code, 401)
 
     def test_lockout_after_repeated_failures(self):
         auth.reset_lockout()
@@ -189,6 +178,105 @@ class GuardTest(unittest.TestCase):
         self.assertTrue(r["required"])
         self.assertTrue(r["totp"])
         self.assertFalse(r["authed"])
+
+
+class ConfigApiTest(unittest.TestCase):
+    """设置页：设/改/关口令，库优先于 env。"""
+
+    @classmethod
+    def setUpClass(cls):
+        store.init_db()
+        cls.client = TestClient(app)
+
+    def setUp(self):
+        self.client.cookies.clear()
+        _clear_db()
+        config.ADMIN_PASSWORD = ""
+        config.ADMIN_TOTP = ""
+        config.ADMIN_TOKEN = ""
+        auth.reset_lockout()
+
+    def tearDown(self):
+        _clear_db()
+        config.ADMIN_PASSWORD = ""
+        config.ADMIN_TOTP = ""
+        config.ADMIN_TOKEN = ""
+        auth.reset_lockout()
+
+    def test_enable_then_require_login(self):
+        r = self.client.put("/api/v1/auth/config", json={"password": "longenough"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["required"])
+        # 当前浏览器换到新 cookie，页面不掉线
+        self.assertNotIn(self.client.get("/api/v1/overview").status_code, (401, 403))
+        # 干净的浏览器就该被拦
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/api/v1/overview").status_code, 401)
+        r = self.client.post("/api/v1/auth/login",
+                             json={"password": "longenough", "code": ""})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_db_beats_env(self):
+        config.ADMIN_PASSWORD = "env-password"
+        # env 生效时控制台要先登录，设置页才进得去
+        self.assertEqual(self.client.post(
+            "/api/v1/auth/login", json={"password": "env-password"}).status_code, 200)
+        r = self.client.put("/api/v1/auth/config",
+                            json={"current": "env-password", "password": "db-password"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.post(
+            "/api/v1/auth/login", json={"password": "env-password"}).status_code, 401)
+        self.assertEqual(self.client.post(
+            "/api/v1/auth/login", json={"password": "db-password"}).status_code, 200)
+
+    def test_disable_reopens(self):
+        self.client.put("/api/v1/auth/config", json={"password": "longenough"})
+        r = self.client.put("/api/v1/auth/config",
+                            json={"current": "longenough", "password": ""})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(r.json()["required"])
+        self.client.cookies.clear()
+        self.assertNotIn(self.client.get("/api/v1/overview").status_code, (401, 403))
+
+    def test_disable_beats_env(self):
+        config.ADMIN_PASSWORD = "env-password"
+        self.assertEqual(self.client.post(
+            "/api/v1/auth/login", json={"password": "env-password"}).status_code, 200)
+        r = self.client.put("/api/v1/auth/config",
+                            json={"current": "env-password", "password": ""})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.client.cookies.clear()
+        self.assertNotIn(self.client.get("/api/v1/overview").status_code, (401, 403))
+
+    def test_short_password_refused(self):
+        r = self.client.put("/api/v1/auth/config", json={"password": "short"})
+        self.assertEqual(r.status_code, 422)
+
+    def test_wrong_current_refused(self):
+        self.client.put("/api/v1/auth/config", json={"password": "longenough"})
+        r = self.client.put("/api/v1/auth/config",
+                            json={"current": "nope", "password": "another-one"})
+        self.assertEqual(r.status_code, 401)
+
+    def test_change_password_keeps_totp(self):
+        """只改口令、不动动态码时，TOTP 必须保留。"""
+        import time
+        auth.set_credentials("longenough", SECRET)
+        code = auth.totp(SECRET, at=int(time.time()))
+        self.assertEqual(self.client.post(
+            "/api/v1/auth/login", json={"password": "longenough", "code": code}).status_code, 200)
+        r = self.client.put("/api/v1/auth/config",
+                            json={"current": "longenough", "password": "another-one"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["totp"])
+
+    def test_generate_totp(self):
+        r = self.client.get("/api/v1/auth/totp")
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertTrue(auth.valid_totp(body["secret"]))
+        self.assertTrue(body["uri"].startswith("otpauth://totp/"))
 
 
 if __name__ == "__main__":

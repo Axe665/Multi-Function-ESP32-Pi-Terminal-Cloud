@@ -25,7 +25,7 @@
 | 位置 | 内网私有云 | 局域网内一台管理节点 |
 | 面向对象 | 多个边节点，每个边下面若干台设备 | 3 台终端（1 台带屏 + 2 台无头） |
 | 数据粒度 | 日聚合，没有逐条记录 | 5 分钟窗口的假名聚合 |
-| 身份 | 管理员口令 + TOTP，会话是签名 cookie | 设备证书 + 配对码，MQTT 走 mTLS |
+| 身份 | 管理员口令（可选 TOTP），会话是签名 cookie | 设备证书 + 配对码，MQTT 走 mTLS |
 | 存储 | Postgres 16 + Redis 7 | SQLite，设 `EDGE_DB_KEY` 走 SQLCipher |
 | 队列 | RQ 跑三类文档任务；清理、备份、恢复演练由 worker 的排期线程触发 | 无队列，发件箱表 + 退避重试 |
 | 分析 | 跨边对比、AI 解读、隐私审计 | 趋势、7×24 时段矩阵、词云、窗口级 z 异常 |
@@ -54,6 +54,7 @@
 | 对比 | 谁跑得不一样？ | 同指标跨边指数（首日 = 100）、末日指数与变化 |
 | AI 报告 | 机器怎么看这一周？ | 报告列表、生成状态（模型生成/规则兜底）、findings、动作、模型与 token；可按原区间重新生成 |
 | 隐私审计 | 云到底拿到了什么？ | k 值分布、被抑制桶数、原始字段拦截、字段白名单、审计日志 |
+| 设置 | 管理员口令怎么设？ | 设/改/关口令与可选的 TOTP 动态码；没设时控制台对内网开放 |
 
 ## 快速开始
 
@@ -103,29 +104,32 @@ docker compose -f compose.yml -f compose.amd.yml    --profile ai up -d   # AMD/R
 单测用 `pip install -r requirements-dev.txt` 后直接 `python3 -m unittest discover -s tests -t .`：
 `pgserver` 会拉起一个临时 Postgres，不需要 sudo 或 docker；`CLOUD_QUEUE_SYNC=1` 让任务就地执行。
 
-需要登录时（多机部署务必开）：
+登录口令在网页「设置 → 管理员登录」里设（可再开 TOTP 动态码）。也可以先用环境变量给个初始值：
 
 ```bash
 export CLOUD_ADMIN_PASSWORD='换成你的口令'
 export CLOUD_ADMIN_TOTP='用 python3 -c "from cloud import auth;print(auth.secret_hint())" 生成'
-# 两个都要设：只配口令不配 TOTP 会拒绝登录（文档 §6.5）
+# 库里还没凭据时 env 才起作用；设置页保存过一次后以库为准
 ```
 
 ## 安全默认值（必读）
 
-- **管理接口默认拒绝**：没配 `CLOUD_ADMIN_PASSWORD` + `CLOUD_ADMIN_TOTP` 时，所有
-  `/api/v1/*`（除 `health` 与 `ingest`）返回 403。本机演示要显式设
-  `CLOUD_DEMO_OPEN=1`，这一项只适合单人机器，不要带到生产。
-- **登录**：配好上面两项后，网页会先出现登录页，要口令 + authenticator 里的
-  6 位码。TOTP 密钥就是 `CLOUD_ADMIN_TOTP` 的值（base32），输进 authenticator
-  时选「手动输入」，账号名随便写。会话是 HMAC 签名 cookie，浏览器关掉即失效；
+- **没设口令时管理接口是开放的**：`/api/v1/*`（`ingest` 另走证书/令牌）谁都能调，
+  页面顶部会提示「未设管理员口令」。云默认只绑内网，上生产前务必设口令并确认
+  没有端口转发。要锁上就在设置页设口令，或先给 `CLOUD_ADMIN_PASSWORD` 一个初始值。
+- **登录**：设好口令后网页会先出现登录页；可再开 TOTP 动态码（设置页里点
+  「生成密钥」拿到 base32 密钥）。会话是 HMAC 签名 cookie，浏览器关掉即失效；
   经 Caddy 访问时按 `X-Forwarded-Proto` 加 `Secure`（容器里 scheme 恒为 http）。
+- **库优先于环境变量**：设置页写进 `auth_config` 的凭据优先；环境变量只在库里
+  还没有凭据时生效，在设置页关掉登录后 env 也不会再把它打开。
+  忘了口令：`docker exec mt-cloud-db psql -U cloud -d cloud -c "DELETE FROM auth_config"`。
 - **动态码只能用一次**：登录成功的时间步记进 `counters.admin_totp_step`，同一
   30 秒窗口里再拿同一个码登录会被 401 挡掉（`auth.login` 审计里是 `totp_replay`）。
 - **失败锁定按来源 IP**：单 IP 10 分钟内错 5 次锁 10 分钟（回 429），另有一个
   全站 50 次/10 分钟的兜底；换 IP 重试也照样受限。
 - **边上报告要身份**：走 8443 时，Caddy 把已验证客户端证书的 CN 传给 api，
   api 要求它与载荷里的 `edge_id` 一致；不经 mTLS 的路径要配 `CLOUD_EDGE_TOKEN`。
+  本机 curl 调试上报可临时设 `CLOUD_DEMO_OPEN=1`，它只放开 `ingest`，不再影响管理接口。
 - **443 只绑内网**：compose 用 `${CLOUD_LAN_IP}:443`，换网段要改 `.env` 里的
   `CLOUD_LAN_IP`。换不了的机器留空就退回 `0.0.0.0`，此时务必确认没有端口转发。
 - **备份加密要有密钥**：`docker/.secrets/backup.key`（0600）挂在 worker 里，

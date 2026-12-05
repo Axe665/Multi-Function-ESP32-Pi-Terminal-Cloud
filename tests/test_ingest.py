@@ -24,7 +24,7 @@ ensure_pg()
 from cloud import config, store  # noqa: E402
 from cloud.main import app  # noqa: E402
 
-# 没配凭据时接口默认 403（防止「没配」被当成「不用鉴权」）。
+# 摄取口没凭据时默认 403（管理接口另说：没口令就是开放）。
 # 这个文件里的用例按本机演示跑；门禁用例自己在 try/finally 里关掉再验。
 config.DEMO_OPEN = True
 
@@ -39,7 +39,7 @@ def example() -> dict:
 
 
 class IngestGuardTest(unittest.TestCase):
-    """没凭据时默认拒绝；有证书 CN 时必须与 edge_id 一致。"""
+    """摄取口没凭据时默认拒绝；有证书 CN 时必须与 edge_id 一致。"""
 
     @classmethod
     def setUpClass(cls):

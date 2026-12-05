@@ -22,8 +22,9 @@ DESCRIPTION = """\
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
     # 定时任务在 worker 进程里（cloud.worker），api 只接请求
-    if auth.required() and not config.ADMIN_TOTP:
-        print(f"auth: 已启用口令登录但没有 TOTP；生成密钥：{auth.secret_hint()}", flush=True)
+    # 没配凭据时管理接口是开放的：按内网单机定位，开服时明确说一句
+    if not auth.required():
+        print("auth: 未配置管理员口令，管理接口对本机/内网开放", flush=True)
     import asyncio
     await asyncio.to_thread(mdns.mdns.start)
     yield

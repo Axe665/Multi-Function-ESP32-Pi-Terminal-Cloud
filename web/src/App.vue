@@ -84,6 +84,12 @@ async function doLogout() {
         </div>
       </header>
 
+      <div v-if="!auth.required" class="auth-warn" role="status">
+        <Icon name="lock_open" :size="18" />
+        <span>未设管理员口令，控制台对本机/内网开放</span>
+        <RouterLink to="/settings">去设置</RouterLink>
+      </div>
+
       <main class="content" tabindex="-1">
         <RouterView />
       </main>

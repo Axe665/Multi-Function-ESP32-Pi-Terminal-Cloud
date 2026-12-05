@@ -133,6 +133,15 @@ CREATE TABLE IF NOT EXISTS counters (
   key   TEXT PRIMARY KEY,
   value BIGINT NOT NULL
 );
+
+-- 管理员凭据（设置页写入）：单行；password_hash 为 NULL 表示「显式关闭登录」，
+-- 与「没有这一行」不同——后者才回落到环境变量。
+CREATE TABLE IF NOT EXISTS auth_config (
+  id            SMALLINT PRIMARY KEY CHECK (id = 1),
+  password_hash TEXT,
+  totp_secret   TEXT,
+  updated_at    BIGINT NOT NULL
+);
 """
 
 
@@ -204,6 +213,24 @@ def set_counter(key: str, value: int) -> None:
 def counters() -> dict[str, int]:
     with connect() as conn:
         return {r["key"]: r["value"] for r in conn.execute("SELECT * FROM counters")}
+
+
+def get_auth_config() -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT password_hash, totp_secret FROM auth_config WHERE id = 1").fetchone()
+    return dict(row) if row else None
+
+
+def set_auth_config(password_hash: str | None, totp_secret: str | None) -> None:
+    """写入单行凭据；两个都传 None 就是「保持开放」的墓碑行。"""
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO auth_config(id, password_hash, totp_secret, updated_at) "
+            "VALUES(1,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET "
+            "password_hash=EXCLUDED.password_hash, totp_secret=EXCLUDED.totp_secret, "
+            "updated_at=EXCLUDED.updated_at",
+            (password_hash, totp_secret, now_ms()))
 
 
 def audit(actor: str, action: str, target: str, detail: dict[str, Any] | None = None) -> None:
