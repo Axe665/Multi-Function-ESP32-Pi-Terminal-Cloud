@@ -31,9 +31,11 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(mdns.mdns.stop)
 
 
-# 公网只开两条路，限速也只需要管这两条：每 IP 每分钟
-RATE = {"/api/v1/ingest/edge-report": 60, "/api/v1/health": 120}
+# 公网入口 + 登录限速：每 IP 每分钟
+RATE = {"/api/v1/ingest/edge-report": 60, "/api/v1/health": 120,
+        "/api/v1/auth/login": 60}
 _hits: dict[tuple[str, str], list[float]] = {}
+_last_prune = 0.0
 
 
 def create_app() -> FastAPI:
@@ -47,9 +49,15 @@ def create_app() -> FastAPI:
                   lifespan=lifespan)
     @app.middleware("http")
     async def rate_limit(request: Request, call_next):
+        global _last_prune
+        now = time.time()
+        if now - _last_prune > 60:
+            for k in list(_hits):
+                if not any(now - t < 60 for t in _hits[k]):
+                    _hits.pop(k, None)
+            _last_prune = now
         limit = RATE.get(request.url.path)
         if limit and request.method != "OPTIONS":
-            now = time.time()
             key = (request.url.path, request.client.host if request.client else "-")
             seen = [t for t in _hits.get(key, []) if now - t < 60]
             if len(seen) >= limit:

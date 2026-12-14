@@ -52,9 +52,10 @@ def refresh_rollup() -> dict[str, Any]:
     """跨边聚合：每个边每个指标的均值，供 /compare 先用缓存。"""
     with store.connect() as conn:
         rows = conn.execute(
-            """SELECT edge_id, metric, AVG(mean) AS mean, MAX(ABS(z)) AS z,
+            f"""SELECT edge_id, metric, AVG(mean) AS mean, MAX(ABS(z)) AS z,
                       MIN(k) AS k_min, COUNT(DISTINCT device_id) AS devices
-               FROM telemetry_daily GROUP BY edge_id, metric""").fetchall()
+               FROM telemetry_daily WHERE {store.VISIBLE_EDGES}
+               GROUP BY edge_id, metric""").fetchall()
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
         out.setdefault(r["edge_id"], {})[r["metric"]] = {
@@ -289,6 +290,23 @@ def demo_heartbeat() -> dict[str, int]:
     return {"beats": beats}
 
 
+_PRUNE_CHUNK = 5000
+
+
+def _delete_chunked(conn: Any, table: str, where: str, param: Any) -> int:
+    """按 ctid 分块删，单条语句不会超过 statement_timeout。"""
+    total = 0
+    while True:
+        cur = conn.execute(
+            f"DELETE FROM {table} WHERE ctid IN ("
+            f"SELECT ctid FROM {table} WHERE {where} LIMIT %s)",
+            (param, _PRUNE_CHUNK))
+        n = cur.rowcount or 0
+        total += n
+        if n < _PRUNE_CHUNK:
+            return total
+
+
 def prune(retention_days: int | None = None) -> dict[str, int]:
     days = retention_days or config.RETENTION_DAYS
     text_days = config.TEXT_RETENTION_DAYS
@@ -300,13 +318,12 @@ def prune(retention_days: int | None = None) -> dict[str, int]:
     cutoff = dt.datetime.fromtimestamp(cutoff_ms / 1000.0, tz=dt.timezone.utc)
     text_cutoff = dt.datetime.fromtimestamp(text_ms / 1000.0, tz=dt.timezone.utc)
     with store.connect() as conn:
-        daily = conn.execute("DELETE FROM telemetry_daily WHERE day < %s", (cutoff_day,)).rowcount
-        adv = conn.execute("DELETE FROM advice WHERE created_at < %s", (text_cutoff,)).rowcount
-        words = conn.execute("DELETE FROM word_freq WHERE day < %s", (text_day,)).rowcount
-        reports = conn.execute("DELETE FROM reports WHERE received_at < %s", (cutoff,)).rowcount
+        daily = _delete_chunked(conn, "telemetry_daily", "day < %s", cutoff_day)
+        adv = _delete_chunked(conn, "advice", "created_at < %s", text_cutoff)
+        words = _delete_chunked(conn, "word_freq", "day < %s", text_day)
+        reports = _delete_chunked(conn, "reports", "received_at < %s", cutoff)
         # AI 报告属于 L3，文档 §8.1 写的是保留 1 年；以前这条表从来不删
-        ai_reports = conn.execute(
-            "DELETE FROM ai_reports WHERE created_at < %s", (text_cutoff,)).rowcount
+        ai_reports = _delete_chunked(conn, "ai_reports", "created_at < %s", text_cutoff)
     if daily or adv or words or reports or ai_reports:
         store.audit("system", "retention.prune", "cloud",
                     {"daily": daily, "advice": adv, "words": words,

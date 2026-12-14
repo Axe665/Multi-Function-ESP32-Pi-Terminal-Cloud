@@ -162,6 +162,35 @@ class IngestTest(unittest.TestCase):
         self.assertEqual(store.counters().get("suppressed_buckets", 0), before + 1)
         self.assertIn("ingest.suppressed", {a["action"] for a in store.audit_log(20)})
 
+    def test_duplicate_low_k_report_does_not_double_count(self):
+        payload = example()
+        payload["report_id"] = "lowk-dup-0001"
+        payload["edge_id"] = "edge-lowk-dup"
+        low, keep = payload["telemetry_daily"][0], payload["telemetry_daily"][1]
+        low["k"] = 4
+        low["metric"] = "lowk_dup_dropped"
+        keep["k"] = 8
+        keep["metric"] = "lowk_dup_kept"
+        payload["telemetry_daily"] = [low, keep]
+
+        def counts():
+            return (store.counters().get("suppressed_buckets", 0),
+                    sum(1 for a in store.audit_log(200)
+                        if a["action"] == "ingest.suppressed"
+                        and a["target"] == "edge-lowk-dup"))
+
+        before_sup, before_audit = counts()
+        first = self.client.post("/api/v1/ingest/edge-report", json=payload)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertFalse(first.json()["duplicate"])
+        self.assertEqual(counts(), (before_sup + 1, before_audit + 1))
+
+        second = self.client.post("/api/v1/ingest/edge-report", json=payload)
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertTrue(second.json()["duplicate"])
+        self.assertEqual(counts(), (before_sup + 1, before_audit + 1),
+                         "重复上报不能重复累计低 k 丢弃计数/审计")
+
     def test_missing_group_analysis_means_off(self):
         # 文档 §8.3：缺字段按「没同意」处理，老边不带就不参与群体分析
         payload = example()

@@ -8,7 +8,9 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import re
+import threading
 import time
 from typing import Any
 
@@ -443,6 +445,16 @@ def _ollama(summary: dict[str, Any]) -> dict[str, Any] | None:
 
 
 _model_cache: dict[str, Any] = {"at": 0.0, "value": None}
+_model_lock = threading.Lock()
+
+
+def _after_fork_child() -> None:
+    global _model_lock
+    _model_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_child)
 
 
 def _read_manifest() -> dict[str, Any]:
@@ -470,40 +482,43 @@ def model_status() -> dict[str, Any]:
 
     期望值优先取 CLOUD_OLLAMA_SHA256；没配就读 data/model_manifest.json，
     首次看到模型时自动写入。模型换了而清单没更新就会 match=false。
+    刷新期持锁防并发 /health 重复打 Ollama。
     """
-    if _model_cache["value"] and time.time() - _model_cache["at"] < 60:
-        return _model_cache["value"]
-    out: dict[str, Any] = {"name": config.OLLAMA_MODEL, "expected": config.OLLAMA_SHA256 or None,
-                           "expected_source": "env" if config.OLLAMA_SHA256 else None,
-                           "digest": None, "match": None, "reachable": False}
-    manifest = _read_manifest()
-    if not out["expected"] and manifest.get("model") == config.OLLAMA_MODEL \
-            and manifest.get("digest"):
-        out["expected"] = manifest["digest"]
-        out["expected_source"] = "manifest"
-    try:
-        with httpx.Client(timeout=1.5, trust_env=False) as c:
-            r = c.get(f"{config.OLLAMA_URL}/api/tags")
-            r.raise_for_status()
-            items = r.json().get("models") or []
-    except (httpx.HTTPError, ValueError, KeyError, AttributeError):
+    with _model_lock:
+        if _model_cache["value"] and time.time() - _model_cache["at"] < 60:
+            return dict(_model_cache["value"])
+        out: dict[str, Any] = {"name": config.OLLAMA_MODEL,
+                               "expected": config.OLLAMA_SHA256 or None,
+                               "expected_source": "env" if config.OLLAMA_SHA256 else None,
+                               "digest": None, "match": None, "reachable": False}
+        manifest = _read_manifest()
+        if not out["expected"] and manifest.get("model") == config.OLLAMA_MODEL \
+                and manifest.get("digest"):
+            out["expected"] = manifest["digest"]
+            out["expected_source"] = "manifest"
+        try:
+            with httpx.Client(timeout=1.5, trust_env=False) as c:
+                r = c.get(f"{config.OLLAMA_URL}/api/tags")
+                r.raise_for_status()
+                items = r.json().get("models") or []
+        except (httpx.HTTPError, ValueError, KeyError, AttributeError):
+            _model_cache.update(at=time.time(), value=out)
+            return dict(out)
+        out["reachable"] = True
+        item = next((m for m in items
+                     if m.get("name") == config.OLLAMA_MODEL
+                     or m.get("model") == config.OLLAMA_MODEL), None)
+        if item:
+            out["digest"] = item.get("digest")
+        if out["digest"] and (manifest.get("model") != config.OLLAMA_MODEL
+                              or not manifest.get("digest")):
+            _record_manifest(out["digest"])
+            out["expected"] = out["digest"]
+            out["expected_source"] = "manifest"
+        if out["expected"]:
+            out["match"] = out["digest"] == out["expected"]
         _model_cache.update(at=time.time(), value=out)
-        return out
-    out["reachable"] = True
-    item = next((m for m in items
-                 if m.get("name") == config.OLLAMA_MODEL
-                 or m.get("model") == config.OLLAMA_MODEL), None)
-    if item:
-        out["digest"] = item.get("digest")
-    if out["digest"] and (manifest.get("model") != config.OLLAMA_MODEL
-                          or not manifest.get("digest")):
-        _record_manifest(out["digest"])
-        out["expected"] = out["digest"]
-        out["expected_source"] = "manifest"
-    if out["expected"]:
-        out["match"] = out["digest"] == out["expected"]
-    _model_cache.update(at=time.time(), value=out)
-    return out
+        return dict(out)
 
 
 def generate(scope: str, scope_id: str | None = None, force_rules: bool = False,

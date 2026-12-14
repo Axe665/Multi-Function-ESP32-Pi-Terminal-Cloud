@@ -6,24 +6,65 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
 from typing import Any
 
 from . import config
 
 QUEUE_NAME = "cloud"
+CONNECT_TIMEOUT = 3.0
+
+_pools_lock = threading.Lock()
+_pools: dict[tuple[str, bool, float | None], Any] = {}
+_fork_orphans: list[Any] = []
+
+
+def _after_fork_child() -> None:
+    global _pools_lock, _pools
+    _fork_orphans.extend(_pools.values())
+    _pools = {}
+    _pools_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_child)
+
+
+def _pool(decode_responses: bool, socket_timeout: float | None) -> Any:
+    """按当前 REDIS_URL 复用连接池；测试改了 URL 也不串池。"""
+    key = (config.REDIS_URL, decode_responses, socket_timeout)
+    with _pools_lock:
+        for old_key in [k for k in _pools if k[0] != config.REDIS_URL]:
+            old = _pools.pop(old_key, None)
+            if old is not None:
+                try:
+                    old.disconnect()
+                except Exception:  # noqa: BLE001
+                    pass
+        pool = _pools.get(key)
+        if pool is None:
+            from redis import ConnectionPool
+            kwargs: dict[str, Any] = {"decode_responses": decode_responses,
+                                      "socket_connect_timeout": CONNECT_TIMEOUT}
+            if socket_timeout is not None:
+                kwargs["socket_timeout"] = socket_timeout
+            pool = ConnectionPool.from_url(config.REDIS_URL, **kwargs)
+            _pools[key] = pool
+        return pool
 
 
 def redis_conn():
     """队列用的连接。必须是二进制模式（RQ 存的是 pickle），
     也不要设 socket_timeout —— 阻塞出队会等更久。"""
     from redis import Redis
-    return Redis.from_url(config.REDIS_URL, decode_responses=False)
+    return Redis(connection_pool=_pool(False, None))
 
 
 def cache_conn():
     """缓存/健康检查用的连接：短超时，Redis 挂了页面不能跟着卡。"""
     from redis import Redis
-    return Redis.from_url(config.REDIS_URL, decode_responses=True, socket_timeout=2)
+    return Redis(connection_pool=_pool(True, 2))
 
 
 def queue():
@@ -74,6 +115,17 @@ def cache_set(key: str, value: Any, ttl_s: int = 600) -> None:
     try:
         cache_conn().set(key, json.dumps(value, ensure_ascii=False, default=str), ex=ttl_s)
     except Exception:  # noqa: BLE001
+        pass
+
+
+def cache_delete_prefix(prefix: str) -> None:
+    """删掉某个前缀的缓存键（例如群组分析开关变化后清 rollup:/words:）。"""
+    try:
+        conn = cache_conn()
+        keys = list(conn.scan_iter(match=f"{prefix}*", count=100))
+        if keys:
+            conn.delete(*keys)
+    except Exception:  # noqa: BLE001 —— 缓存失效失败不能影响写入
         pass
 
 

@@ -19,19 +19,31 @@ from . import config
 CLOUD_TYPE = "_orpi-cloud._tcp.local."
 
 
+_fp_cache: dict[str, Any] = {"key": None, "value": ""}
+
+
 def ca_fingerprint() -> str:
     """取 CA 证书 DER 的 SHA256 前 16 hex，与边的 ca_fp 同一口径。"""
+    try:
+        st = config.CA_CERT.stat()
+        key = (str(config.CA_CERT), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return ""
+    if _fp_cache["key"] == key:
+        return _fp_cache["value"]
     try:
         from cryptography import x509
         from cryptography.hazmat.primitives import serialization
         cert = x509.load_pem_x509_certificate(config.CA_CERT.read_bytes())
         der = cert.public_bytes(serialization.Encoding.DER)
-        return hashlib.sha256(der).hexdigest()[:16]
+        value = hashlib.sha256(der).hexdigest()[:16]
     except Exception:  # noqa: BLE001 —— 只用于发现，读不到就不写指纹
         try:
-            return hashlib.sha256(config.CA_CERT.read_bytes()).hexdigest()[:16]
+            value = hashlib.sha256(config.CA_CERT.read_bytes()).hexdigest()[:16]
         except OSError:
             return ""
+    _fp_cache.update(key=key, value=value)
+    return value
 
 
 def cloud_txt() -> dict[bytes, bytes]:

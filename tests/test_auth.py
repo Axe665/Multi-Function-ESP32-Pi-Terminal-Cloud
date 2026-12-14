@@ -29,6 +29,7 @@ def _clear_db() -> None:
     """库里的凭据优先于 env，用例之间必须清干净。"""
     with store.connect() as conn:
         conn.execute("DELETE FROM auth_config")
+    auth.invalidate_cache()
 
 
 class TotpTest(unittest.TestCase):

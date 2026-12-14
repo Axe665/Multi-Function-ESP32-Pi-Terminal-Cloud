@@ -25,6 +25,12 @@ _DB_PASSWORD = _env("CLOUD_DB_PASSWORD", "cloud")
 _REDIS_PASSWORD = _env("CLOUD_REDIS_PASSWORD")
 PG_DSN = _env("CLOUD_PG_DSN",
               f"postgresql://cloud:{_DB_PASSWORD}@127.0.0.1:5432/cloud")
+# 进程内连接池大小；api + worker 合计别超过 Postgres max_connections（默认 100）
+DB_POOL_MIN = max(0, int(_env("CLOUD_DB_POOL_MIN", "1")))
+DB_POOL_MAX = max(1, int(_env("CLOUD_DB_POOL_MAX", "12")))
+DB_POOL_TIMEOUT = float(_env("CLOUD_DB_POOL_TIMEOUT", "5"))
+# 单条语句上限；worker 的大清理/聚合万一超过可调大或设 0 关闭
+DB_STATEMENT_TIMEOUT_MS = int(_env("CLOUD_DB_STATEMENT_TIMEOUT_MS", "60000"))
 # 任务队列 + 缓存
 REDIS_URL = _env("CLOUD_REDIS_URL",
                  f"redis://:{_REDIS_PASSWORD}@127.0.0.1:6379/0" if _REDIS_PASSWORD
