@@ -3,10 +3,11 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, fmtNum, fmtTime } from '../api'
 import { chartTokens, useTheme } from '../lib/theme'
-import PageLead from '../components/PageLead.vue'
 import StatusBar from '../components/StatusBar.vue'
 import AlertList from '../components/AlertList.vue'
 import ChartBox from '../components/ChartBox.vue'
+import EmptyState from '../components/EmptyState.vue'
+import Icon from '../components/Icon.vue'
 import Topology from '../components/Topology.vue'
 
 const o = ref(null)
@@ -69,6 +70,10 @@ const sub = computed(() => {
   return `${v.edges_total} 个边、${v.devices_total} 台设备，只接收 k≥5 的日聚合；更新于 ${fmtTime(v.generated_at, true)}`
 })
 
+const pendingCount = computed(
+  () => alerts.value.filter((a) => a.state === 'pending' || a.state === 'muted').length,
+)
+
 const dayLabel = (day, list) => {
   const i = list.indexOf(day)
   return i === list.length - 1 ? '今天' : `D-${list.length - 1 - i}`
@@ -80,12 +85,18 @@ const completeOption = computed(() => {
   const days = o.value?.completeness_days || []
   const labels = days.map((_, i) => (i === days.length - 1 ? '今天' : `D-${days.length - 1 - i}`))
   return {
-    grid: { left: 4, right: 8, top: 24, bottom: 4, containLabel: true },
+    grid: { left: 4, right: 8, top: 28, bottom: 4, containLabel: true },
     tooltip: { trigger: 'axis', valueFormatter: (v) => `${v}%` },
-    xAxis: { type: 'category', data: labels, axisLabel: { fontSize: 12, color: t.axis },
-             axisLine: { lineStyle: { color: t.split } }, axisTick: { show: false } },
-    yAxis: { type: 'value', max: 100, splitLine: { lineStyle: { color: t.split } },
-             axisLabel: { fontSize: 12, color: t.axis, formatter: '{value}%' } },
+    xAxis: {
+      type: 'category', data: labels,
+      axisLabel: { fontSize: 12, color: t.axis },
+      axisLine: { lineStyle: { color: t.split } }, axisTick: { show: false },
+    },
+    yAxis: {
+      type: 'value', max: 100,
+      splitLine: { lineStyle: { color: t.split } },
+      axisLabel: { fontSize: 12, color: t.axis, formatter: '{value}%' },
+    },
     series: [{
       type: 'bar', data: days, barWidth: '58%',
       itemStyle: {
@@ -94,7 +105,7 @@ const completeOption = computed(() => {
       },
       label: {
         show: true, position: 'top', fontSize: 12, color: t.axis,
-        formatter: (p) => (p.value < 100 ? `${p.value}%` : ''),
+        formatter: (p) => `${p.value}%`,
       },
     }],
   }
@@ -117,24 +128,33 @@ const rowsOption = computed(() => {
     }),
   }))
   return {
-    grid: { left: 4, right: 8, top: 28, bottom: 4, containLabel: true },
+    grid: { left: 4, right: 8, top: 32, bottom: 4, containLabel: true },
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    legend: { top: 0, itemWidth: 8, itemHeight: 8, textStyle: { fontSize: 12, color: t.axis } },
-    xAxis: { type: 'category', data: days.map((d) => dayLabel(d, days)),
-             axisLabel: { fontSize: 12, color: t.axis },
-             axisLine: { lineStyle: { color: t.split } }, axisTick: { show: false } },
-    yAxis: { type: 'value', splitNumber: 3, splitLine: { lineStyle: { color: t.split } },
-             axisLabel: { fontSize: 12, color: t.axis } },
+    legend: {
+      top: 0, type: 'scroll', itemWidth: 10, itemHeight: 10,
+      textStyle: { fontSize: 12, color: t.axis },
+    },
+    xAxis: {
+      type: 'category', data: days.map((d) => dayLabel(d, days)),
+      axisLabel: { fontSize: 12, color: t.axis },
+      axisLine: { lineStyle: { color: t.split } }, axisTick: { show: false },
+    },
+    yAxis: {
+      type: 'value', minInterval: 1, splitNumber: 3,
+      splitLine: { lineStyle: { color: t.split } },
+      axisLabel: { fontSize: 12, color: t.axis },
+    },
     series,
   }
 })
 
 // 3. 指标覆盖：每台设备在报几个指标
+const coverRows = computed(() => (devices.value || []).slice(0, 8))
 const coverOption = computed(() => {
   const t = tk.value
-  const rows = (devices.value || []).slice(0, 12)
+  const rows = coverRows.value
   return {
-    grid: { left: 4, right: 30, top: 8, bottom: 4, containLabel: true },
+    grid: { left: 4, right: 40, top: 8, bottom: 4, containLabel: true },
     tooltip: {
       trigger: 'axis', axisPointer: { type: 'shadow' },
       formatter: (p) => {
@@ -145,18 +165,22 @@ const coverOption = computed(() => {
     xAxis: {
       type: 'value', minInterval: 1,
       splitLine: { lineStyle: { color: t.split } },
-      axisLabel: { fontSize: 11, color: t.axis },
+      axisLabel: { fontSize: 12, color: t.axis },
     },
     yAxis: {
       type: 'category', data: rows.map((d) => d.device_id), inverse: true,
-      axisLabel: { fontSize: 11, color: t.text },
+      axisLabel: {
+        fontSize: 12, color: t.text, width: 110, overflow: 'break', lineHeight: 15,
+      },
       axisLine: { show: false }, axisTick: { show: false },
     },
     series: [{
       type: 'bar', barWidth: '58%',
-      data: rows.map((d) => ({ value: (d.metrics || []).length,
-                               itemStyle: { color: d.online ? t.line : t.axis, borderRadius: [0, 4, 4, 0] } })),
-      label: { show: true, position: 'right', fontSize: 10, color: t.axis },
+      data: rows.map((d) => ({
+        value: (d.metrics || []).length,
+        itemStyle: { color: d.online ? t.line : t.axis, borderRadius: [0, 4, 4, 0] },
+      })),
+      label: { show: true, position: 'right', fontSize: 12, color: t.axis },
     }],
   }
 })
@@ -168,7 +192,7 @@ const alertsOption = computed(() => {
   const max = Math.max(1, ...top.map((a) => a.count))
   const step = Math.max(1, Math.ceil(max / 3))
   return {
-    grid: { left: 4, right: 26, top: 6, bottom: 4, containLabel: true },
+    grid: { left: 4, right: 44, top: 6, bottom: 4, containLabel: true },
     tooltip: {
       trigger: 'axis', axisPointer: { type: 'shadow' },
       formatter: (p) => {
@@ -176,12 +200,17 @@ const alertsOption = computed(() => {
         return `${a.text}<br/>${a.edge}，${a.device}，${a.count} 次`
       },
     },
-    xAxis: { type: 'value', max: step * 3, interval: step, splitLine: { lineStyle: { color: t.split } },
-             axisLabel: { fontSize: 12, color: t.axis } },
+    xAxis: {
+      type: 'value', max: step * 3, interval: step,
+      splitLine: { lineStyle: { color: t.split } },
+      axisLabel: { fontSize: 12, color: t.axis },
+    },
     yAxis: {
       type: 'category',
-      data: top.map((a) => (a.text.length > 14 ? a.text.slice(0, 14) + '…' : a.text)),
-      axisLabel: { fontSize: 12, color: t.text, width: 110, overflow: 'truncate' },
+      data: top.map((a) => a.text),
+      axisLabel: {
+        fontSize: 12, color: t.text, width: 150, overflow: 'break', lineHeight: 15,
+      },
       axisLine: { show: false }, axisTick: { show: false },
     },
     series: [{
@@ -197,7 +226,7 @@ const edgeOption = computed(() => {
   const t = tk.value
   const edges = o.value?.edges || []
   return {
-    grid: { left: 4, right: 34, top: 6, bottom: 4, containLabel: true },
+    grid: { left: 4, right: 52, top: 6, bottom: 4, containLabel: true },
     tooltip: {
       trigger: 'axis', axisPointer: { type: 'shadow' },
       formatter: (p) => {
@@ -205,10 +234,16 @@ const edgeOption = computed(() => {
         return `${e.name}<br/>${e.online_devices} / ${e.devices} 台在线`
       },
     },
-    xAxis: { type: 'value', max: 100, splitLine: { lineStyle: { color: t.split } },
-             axisLabel: { fontSize: 12, color: t.axis, formatter: '{value}%' } },
-    yAxis: { type: 'category', data: edges.map((e) => e.name),
-             axisLabel: { fontSize: 13, color: t.text }, axisLine: { show: false }, axisTick: { show: false } },
+    xAxis: {
+      type: 'value', max: 100,
+      splitLine: { lineStyle: { color: t.split } },
+      axisLabel: { fontSize: 12, color: t.axis, formatter: '{value}%' },
+    },
+    yAxis: {
+      type: 'category', data: edges.map((e) => e.name),
+      axisLabel: { fontSize: 12, color: t.text, width: 110, overflow: 'break', lineHeight: 15 },
+      axisLine: { show: false }, axisTick: { show: false },
+    },
     series: [{
       type: 'bar', barWidth: '55%',
       data: edges.map((e) => (e.devices ? Math.round((e.online_devices / e.devices) * 100) : 0)),
@@ -230,106 +265,136 @@ function pickTopo(kind, d) {
 }
 
 function drillCover(p) {
-  const d = devices.value[p.dataIndex]
+  const d = coverRows.value[p.dataIndex]
   if (d) router.push(`/devices/${d.device_id}`)
 }
 </script>
 
 <template>
+  <Teleport to="#appbar-actions">
+    <span v-if="o" class="md-chip">{{ o.ai_mode === 'api' ? '公有 API' : '本地模型' }}</span>
+    <md-filled-button type="button" @click="router.push('/reports')">生成 AI 报告</md-filled-button>
+  </Teleport>
+
   <p v-if="error" class="error">读不到总览：{{ error }}</p>
 
-  <PageLead sub="3 个边、9 台设备，只接收 k≥5 的日聚合；点图块进详情。">
-    <span class="md-chip">{{ o?.ai_mode === 'api' ? '公有 API' : '本地模型' }}</span>
-    <RouterLink class="md-btn" to="/reports">生成 AI 报告</RouterLink>
-  </PageLead>
-
-  <div class="md-grid dense">
+  <div class="md-grid">
     <StatusBar :status="status" :title="headline" :sub="sub" />
 
     <section v-if="o?.group_analysis_off?.length" class="md-card span-12 consent-note">
-      <b>部分边只上报计数</b>
-      <span class="md-muted">{{ o.group_analysis_off.join('、') }} 关掉了群体分析，下面的图不含这些边的分析数据。</span>
+      <Icon name="warning" :size="20" />
+      <span>
+        <b>部分边只上报计数</b>
+        <span class="consent-text">{{ o.group_analysis_off.join('、') }} 关掉了群体分析，下面的图不含这些边的分析数据。</span>
+      </span>
     </section>
 
-    <section class="md-card span-8 card-top">
+    <section class="md-card span-7">
       <div class="md-card-head">
         <h2>全网拓扑</h2>
-        <span class="meta">边名常显，设备悬停看名字；滚轮缩放</span>
+        <span class="meta">点节点进详情；悬停或聚焦看设备名</span>
       </div>
-      <div class="chart-fill">
-        <Topology :edges="o?.edges || []" :devices="devices" :cloud-name="o?.cloud_name" @pick="pickTopo" />
-      </div>
+      <Topology :edges="o?.edges || []" :devices="devices" :cloud-name="o?.cloud_name" @pick="pickTopo" />
     </section>
 
-    <section class="md-card span-4 card-top">
-      <div class="md-card-head">
-        <h2>待处理</h2>
-        <span class="meta">{{ o ? alerts.length : '—' }} 条</span>
-      </div>
-      <AlertList :alerts="alerts" :limit="4" @changed="load" />
-    </section>
+    <div class="span-5 top-stack">
+      <section class="md-card">
+        <div class="md-card-head">
+          <h2>待处理</h2>
+          <span class="meta">{{ o ? pendingCount : '—' }} 条</span>
+        </div>
+        <div v-if="o?.alerts?.length" class="sys-alerts">
+          <div v-for="(a, i) in o.alerts" :key="i" class="sys-alert">
+            <span class="md-status md-status--critical">系统</span>
+            <span>{{ a.text }}</span>
+          </div>
+        </div>
+        <AlertList :alerts="alerts" :limit="4" @changed="load" />
+      </section>
 
-    <section class="md-card span-4 card-mid">
+      <section class="md-card">
+        <div class="md-card-head">
+          <h2>告警 Top 5</h2>
+          <span class="meta">最近 7 天，点条看审计</span>
+        </div>
+        <ChartBox
+          :option="alertsOption"
+          height="220px"
+          label="告警条数前五"
+          :empty="!(o?.alerts_top || []).length"
+          empty-text="没有告警"
+          @click="router.push('/privacy')"
+        />
+      </section>
+    </div>
+
+    <section class="md-card span-4">
       <div class="md-card-head">
         <h2>边在线率</h2>
         <span class="meta">2 小时内上报</span>
       </div>
-      <div class="chart-fill">
-        <ChartBox :option="edgeOption" height="100%" label="各边在线设备比例"
-                  :empty="!(o?.edges || []).length" empty-text="还没有边接入" @click="router.push('/edges')" />
-      </div>
+      <ChartBox
+        :option="edgeOption"
+        height="220px"
+        label="各边在线设备比例"
+        :empty="!(o?.edges || []).length"
+        empty-text="还没有边接入"
+        @click="router.push('/edges')"
+      />
     </section>
 
-    <section class="md-card span-4 card-mid">
+    <section class="md-card span-4">
       <div class="md-card-head">
         <h2>近 7 天完整率</h2>
         <span class="meta">合计 {{ fmtNum(o?.completeness_7d, 1) }}%</span>
       </div>
-      <div class="chart-fill">
-        <ChartBox :option="completeOption" height="100%" label="近 7 天完整率"
-                  :empty="!(o?.completeness_days || []).length" empty-text="暂无完整率" />
-      </div>
+      <ChartBox
+        :option="completeOption"
+        height="220px"
+        label="近 7 天完整率"
+        :empty="!(o?.completeness_days || []).length"
+        empty-text="暂无完整率"
+      />
     </section>
 
-    <section class="md-card span-4 card-mid">
+    <section class="md-card span-4">
       <div class="md-card-head">
         <h2>各边每日入库</h2>
         <span class="meta">行日聚合</span>
       </div>
-      <div class="chart-fill">
-        <ChartBox :option="rowsOption" height="100%" label="各边每日入库条数"
-                  :empty="!counts.length" empty-text="暂无入库记录" @click="router.push('/edges')" />
-      </div>
+      <ChartBox
+        :option="rowsOption"
+        height="220px"
+        label="各边每日入库条数"
+        :empty="!counts.length"
+        empty-text="暂无入库记录"
+        @click="router.push('/edges')"
+      />
     </section>
 
-    <section class="md-card span-4 card-low">
+    <section class="md-card span-6">
       <div class="md-card-head">
         <h2>指标覆盖</h2>
-        <span class="meta">点柱子进设备详情</span>
+        <span class="meta">{{ devices.length > 8 ? '前 8 台在报指标数' : '每台在报指标数' }}</span>
       </div>
-      <div class="chart-fill">
-        <ChartBox :option="coverOption" height="100%" :on-click="drillCover" label="各设备上报的指标数"
-                  :empty="!devices.length" empty-text="还没有设备" />
-      </div>
+      <ChartBox
+        :option="coverOption"
+        height="220px"
+        :on-click="drillCover"
+        label="各设备上报的指标数"
+        :empty="!devices.length"
+        empty-text="还没有设备"
+      />
     </section>
 
-    <section class="md-card span-4 card-low">
-      <div class="md-card-head">
-        <h2>告警 Top 5</h2>
-        <span class="meta">最近 7 天，点条看审计</span>
-      </div>
-      <div class="chart-fill">
-        <ChartBox :option="alertsOption" height="100%" label="告警条数前五"
-                  :empty="!(o?.alerts_top || []).length" empty-text="没有告警" @click="router.push('/privacy')" />
-      </div>
-    </section>
-
-    <section class="md-card span-4 card-low">
+    <section class="md-card span-6 report-brief">
       <div class="md-card-head">
         <h2>本周报告摘要</h2>
         <span class="head-right">
-          <span class="md-chip">{{ latest?.content?.confidence === 'high' ? '高置信' : '规则模板' }}</span>
-          <RouterLink class="md-btn md-btn--text" to="/reports">查看报告</RouterLink>
+          <span v-if="latest" class="md-chip">
+            {{ latest.content?.confidence === 'high' ? '高置信' : '规则模板' }}
+          </span>
+          <md-text-button type="button" @click="router.push('/reports')">查看报告</md-text-button>
         </span>
       </div>
       <article v-if="latest" class="brief">
@@ -337,7 +402,7 @@ function drillCover(p) {
         <p class="md-muted small">{{ latest.period_start }} – {{ latest.period_end }}，{{ latest.model }}</p>
         <p class="narrative">{{ latest.content.narrative }}</p>
       </article>
-      <p v-else class="md-muted">还没有报告。</p>
+      <EmptyState v-else compact title="还没有报告" hint="生成一份周报后，摘要会出现在这里。" />
     </section>
   </div>
 </template>
@@ -348,40 +413,52 @@ function drillCover(p) {
   max-width: var(--content-max);
   margin: 0 auto var(--space-3);
 }
-.dense {
-  gap: var(--space-3);
-}
 .consent-note {
   display: flex;
   gap: var(--space-3);
-  align-items: baseline;
+  align-items: center;
+  background: var(--md-notice-container);
+  color: var(--md-on-notice-container);
 }
-/* 整屏不滚动：每行固定高度，图表撑满 */
-.card-top, .card-mid, .card-low {
+.top-stack {
   display: flex;
   flex-direction: column;
+  gap: var(--space-4);
   min-width: 0;
 }
-.card-top { height: 260px; }
-.card-mid { height: 184px; }
-.card-low { height: 200px; }
-.chart-fill {
-  flex: 1;
-  min-height: 0;
+.consent-text {
+  margin-left: var(--space-2);
+  color: inherit;
+  opacity: 0.88;
 }
-.chart-fill > :deep(div) {
-  height: 100%;
+.sys-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
 }
-
-.brief h3 { font: var(--md-title-medium); margin-bottom: 2px; }
-.head-right { display: inline-flex; align-items: center; gap: var(--space-2); }
-.head-right .md-btn { height: 28px; padding: 0 6px; }
+.sys-alert {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--md-body-medium);
+  color: var(--md-on-surface);
+}
+.brief h3 {
+  font: var(--md-title-medium);
+  margin-bottom: 2px;
+}
+.head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .narrative {
   font: var(--md-body-small);
   color: var(--md-on-surface-variant);
-  margin: var(--space-2) 0;
+  margin: var(--space-2) 0 0;
   display: -webkit-box;
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }

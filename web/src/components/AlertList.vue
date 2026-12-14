@@ -5,6 +5,8 @@
  */
 import { ref } from 'vue'
 import { api, fmtTime } from '../api'
+import MdDialog from './md/MdDialog.vue'
+import MdTextField from './md/MdTextField.vue'
 
 const props = defineProps({
   alerts: { type: Array, default: () => [] },
@@ -14,7 +16,8 @@ const props = defineProps({
 const emit = defineEmits(['changed'])
 
 const busy = ref('')
-const open = ref('')          // 正在填静音理由的那条
+const muteOpen = ref(false)
+const muteTarget = ref(null)
 const reason = ref('')
 const hours = ref(8)
 const error = ref('')
@@ -27,7 +30,11 @@ const DURATIONS = [
 ]
 
 const key = (a) => a.alert_key || `${a.device_id}:${a.metric}:${a.ts_from}`
-const rows = () => (props.limit ? props.alerts.slice(0, props.limit) : props.alerts)
+// 只展示待处理：确认/静音后立刻从列表移出，而不是继续占着位置。
+const rows = () => {
+  const pending = props.alerts.filter((a) => a.state === 'pending' || a.state === 'muted')
+  return props.limit ? pending.slice(0, props.limit) : pending
+}
 
 function ago(ms) {
   if (!ms) return '没有上报过'
@@ -64,13 +71,16 @@ async function ack(a) {
 }
 
 function startMute(a) {
-  open.value = key(a)
+  muteTarget.value = a
   reason.value = ''
   hours.value = 8
   error.value = ''
+  muteOpen.value = true
 }
 
-async function mute(a) {
+async function mute() {
+  const a = muteTarget.value
+  if (!a) return
   if (!reason.value.trim()) {
     error.value = '静音需要填写理由'
     return
@@ -81,7 +91,8 @@ async function mute(a) {
       method: 'POST',
       body: { ...props.target(a), hours: hours.value, reason: reason.value.trim() },
     })
-    open.value = ''
+    muteOpen.value = false
+    muteTarget.value = null
     emit('changed')
   } catch (e) {
     error.value = e.message
@@ -105,7 +116,7 @@ async function unmute(a) {
 
 <template>
   <div class="alerts">
-    <p v-if="error" class="err">{{ error }}</p>
+    <p v-if="error && !muteOpen" class="err" role="alert">{{ error }}</p>
 
     <div v-if="!rows().length" class="quiet">
       没有待处理的异常。新窗口连续越界会出现在这里。
@@ -114,10 +125,10 @@ async function unmute(a) {
     <article
       v-for="a in rows()"
       :key="key(a)"
-      class="row"
-      :class="[`row--${a.severity}`, { 'row--quiet': a.state !== 'pending' }]"
+      class="alert-row"
+      :class="[`alert-row--${a.severity}`, { 'alert-row--quiet': a.state !== 'pending' }]"
     >
-      <span class="sev-tag" :class="`sev-tag--${a.severity}`">
+      <span class="md-status" :class="a.severity === 'critical' ? 'md-status--critical' : 'md-status--notice'">
         {{ a.severity === 'critical' ? '严重' : '注意' }}
       </span>
 
@@ -135,53 +146,62 @@ async function unmute(a) {
         <div v-if="a.state === 'muted'" class="meta">
           静音至 {{ fmtTime(a.muted_until) }}，理由：{{ a.mute_reason }}
         </div>
-
-        <div v-if="open === key(a)" class="mute-form">
-          <div class="durations" role="group" aria-label="静音时长">
-            <button
-              v-for="d in DURATIONS"
-              :key="d.h"
-              type="button"
-              class="md-btn md-btn--text"
-              :class="{ 'is-on': hours === d.h }"
-              :aria-pressed="hours === d.h"
-              @click="hours = d.h"
-            >{{ d.label }}</button>
-          </div>
-          <label class="md-field mute-reason">
-            <span>理由</span>
-            <input
-              v-model="reason"
-              type="text"
-              placeholder="写进审计"
-              @keyup.enter="mute(a)"
-            />
-          </label>
-          <button class="md-btn" :disabled="busy === key(a)" @click="mute(a)">静音</button>
-          <button class="md-btn md-btn--text" @click="open = ''">取消</button>
-        </div>
       </div>
 
-      <div v-if="open !== key(a)" class="acts">
-        <button
+      <div class="acts">
+        <md-text-button
           v-if="a.state === 'pending'"
-          class="md-btn md-btn--text"
+          type="button"
           :disabled="busy === key(a)"
           @click="ack(a)"
-        >确认</button>
-        <button
+        >确认</md-text-button>
+        <md-text-button
           v-if="a.state !== 'muted'"
-          class="md-btn md-btn--text"
+          type="button"
           @click="startMute(a)"
-        >静音</button>
-        <button
+        >静音</md-text-button>
+        <md-text-button
           v-else
-          class="md-btn md-btn--text"
+          type="button"
           :disabled="busy === key(a)"
           @click="unmute(a)"
-        >取消静音</button>
+        >取消静音</md-text-button>
       </div>
     </article>
+
+    <MdDialog v-model="muteOpen" title="静音这条异常">
+      <p v-if="muteTarget" class="mute-target">
+        <strong>{{ muteTarget.label }}</strong>
+        <span class="md-muted"> · {{ muteTarget.device_name || muteTarget.device_id }}</span>
+      </p>
+
+      <div class="durations" role="group" aria-label="静音时长">
+        <md-filter-chip
+          v-for="d in DURATIONS"
+          :key="d.h"
+          :selected="hours === d.h"
+          touch-target="wrapper"
+          @click="hours = d.h"
+        >{{ d.label }}</md-filter-chip>
+      </div>
+
+      <MdTextField
+        v-model="reason"
+        label="理由"
+        supporting-text="会写进审计"
+        @keydown.enter.prevent="mute"
+      />
+      <p v-if="error" class="err" role="alert">{{ error }}</p>
+
+      <template #actions>
+        <md-text-button type="button" @click="muteOpen = false">取消</md-text-button>
+        <md-filled-button
+          type="button"
+          :disabled="Boolean(muteTarget) && busy === key(muteTarget)"
+          @click="mute"
+        >确认静音</md-filled-button>
+      </template>
+    </MdDialog>
   </div>
 </template>
 
@@ -197,18 +217,19 @@ async function unmute(a) {
   padding: var(--space-3) 0;
 }
 
-.row {
+.alert-row {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
+  min-height: 56px;
   padding: var(--space-3) 0;
   border-top: 1px solid var(--md-outline-variant);
 }
-.row:first-of-type {
+.alert-row:first-of-type {
   border-top: 0;
   padding-top: var(--space-1);
 }
-.row--quiet {
+.alert-row--quiet {
   opacity: 0.72;
 }
 
@@ -239,7 +260,7 @@ async function unmute(a) {
 .tag-idle {
   font: var(--md-label-small);
   color: var(--md-on-surface-variant);
-  background: var(--md-surface-container-highest);
+  background: var(--md-surface-container-high);
   border-radius: var(--md-shape-full);
   padding: 1px 8px;
 }
@@ -250,30 +271,13 @@ async function unmute(a) {
   flex: none;
 }
 
-.mute-form {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin-top: var(--space-2);
+.mute-target {
+  font: var(--md-body-medium);
+  color: var(--md-on-surface);
 }
 .durations {
   display: flex;
-  gap: 2px;
-}
-.durations .is-on {
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
-}
-.mute-form .md-field {
-  min-width: 220px;
-  flex: 1;
-}
-.mute-reason > span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 </style>

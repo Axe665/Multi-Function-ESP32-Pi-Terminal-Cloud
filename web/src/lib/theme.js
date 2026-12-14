@@ -53,17 +53,17 @@ function mix(a, b, t) {
  */
 export function chartTokens(mode) {
   void mode
-  const surface = read('--md-surface-container-low') || '#ffffff'
+  const surface = read('--md-surface-container-low') || '#f2f5eb'
   const line = read('--md-chart-1') || '#386a20'
   const cool = read('--md-chart-cool') || line
-  const warm = read('--md-chart-warm') || '#8a5a00'
+  const warm = read('--md-chart-warm') || '#7a5900'
   return {
     axis: read('--md-on-surface-variant') || '#43483e',
     split: read('--md-outline-variant') || '#c3c8bb',
     text: read('--md-on-surface') || '#1a1c18',
     line,
-    critical: read('--md-critical') || '#b3261e',
-    notice: read('--md-notice') || '#8a5a00',
+    critical: read('--md-critical') || '#ba1a1a',
+    notice: read('--md-notice') || '#7a5900',
     area: rgb(line, theme.value === 'dark' ? 0.18 : 0.12),
     // 大面积填充（热力/对比柱）别用满亮主色；暗色下尤其会压过标题
     soft: mix(surface, line, theme.value === 'dark' ? 0.62 : 0.8),

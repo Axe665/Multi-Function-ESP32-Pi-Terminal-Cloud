@@ -30,19 +30,19 @@ const arrow = (v) => (v > 0 ? '▲' : v < 0 ? '▼' : '—')
 <style scoped>
 .kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  background: var(--md-card-bg);
-  border: 1px solid var(--md-card-border);
-  border-radius: var(--md-shape-md);
-  overflow: hidden;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-3);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
   grid-column: span 12;
 }
 .kpi {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-4) var(--space-5);
   min-width: 0;
-}
-.kpi + .kpi {
-  border-left: 1px solid var(--md-outline-variant);
+  background: var(--md-card-bg);
+  border-radius: var(--md-card-radius, var(--md-shape-md));
 }
 .label {
   font: var(--md-label-medium);
@@ -52,7 +52,7 @@ const arrow = (v) => (v > 0 ? '▲' : v < 0 ? '▼' : '—')
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
-  margin-top: 2px;
+  margin-top: var(--space-1);
 }
 .value {
   font: var(--md-headline-medium);
@@ -90,7 +90,7 @@ const arrow = (v) => (v > 0 ? '▲' : v < 0 ? '▼' : '—')
   color: color-mix(in srgb, var(--md-on-surface-variant) 72%, transparent);
 }
 .note {
-  margin-top: 2px;
+  margin-top: var(--space-1);
   font: var(--md-body-small);
   color: var(--md-on-surface-variant);
 }
