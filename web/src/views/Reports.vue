@@ -345,6 +345,7 @@ const budget = computed(() => health.value?.api_budget ?? 0)
 .rep {
   display: flex;
   flex-direction: column;
+  flex: 0 0 auto;
   gap: 2px;
   min-height: 56px;
   padding: var(--space-2) var(--space-3);
