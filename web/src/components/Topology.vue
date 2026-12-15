@@ -16,6 +16,8 @@ const emit = defineEmits(['pick'])
 
 const CX = 400
 const CY = 210
+const MAX_EDGES = 10
+const MAX_DEVICES_PER_EDGE = 8
 
 const ago = (ms) => {
   if (!ms) return '没有上报'
@@ -27,8 +29,27 @@ const short = (s, n) => {
   return t.length > n ? `${t.slice(0, n)}…` : t
 }
 
+// 节点过多时 SVG 会糊成一团：只画最活跃的边，每边最多几台设备，其余去列表看
+const shownEdges = computed(() => [...(props.edges || [])]
+  .sort((a, b) => (Number(b.online_devices || 0) - Number(a.online_devices || 0))
+    || ((b.devices || 0) - (a.devices || 0))
+    || String(a.edge_id).localeCompare(String(b.edge_id)))
+  .slice(0, MAX_EDGES))
+const shownDeviceCount = computed(() => {
+  const shownIds = new Set(shownEdges.value.map((e) => e.edge_id))
+  const counts = new Map()
+  for (const d of props.devices || []) {
+    if (shownIds.has(d.edge_id)) counts.set(d.edge_id, (counts.get(d.edge_id) || 0) + 1)
+  }
+  let total = 0
+  for (const n of counts.values()) total += Math.min(n, MAX_DEVICES_PER_EDGE)
+  return total
+})
+const limited = computed(() => shownEdges.value.length < (props.edges || []).length
+  || shownDeviceCount.value < (props.devices || []).length)
+
 const layout = computed(() => {
-  const edges = props.edges || []
+  const edges = shownEdges.value
   const byEdge = new Map(edges.map((e) => [e.edge_id, []]))
   for (const d of props.devices || []) {
     if (!byEdge.has(d.edge_id)) byEdge.set(d.edge_id, [])
@@ -74,7 +95,7 @@ const layout = computed(() => {
       x1: CX, y1: CY, x2: x, y2: y, offline: !online,
     })
 
-    const kids = byEdge.get(e.edge_id) || []
+    const kids = (byEdge.get(e.edge_id) || []).slice(0, MAX_DEVICES_PER_EDGE)
     const perRow = 5
     const tx = -uy
     const ty = ux
@@ -188,6 +209,9 @@ const pickDevice = (d) => emit('pick', 'device', d)
         <span class="lg"><i class="swatch swatch--device"></i>设备在线</span>
         <span class="lg"><i class="swatch swatch--offline"></i>设备离线</span>
       </div>
+      <p v-if="limited" class="topo-note md-muted small">
+        共 {{ edges.length }} 个边、{{ devices.length }} 台设备；拓扑最多展示 {{ MAX_EDGES }} 个边、每边 {{ MAX_DEVICES_PER_EDGE }} 台设备，其余请在「边与设备」查看。
+      </p>
     </template>
   </div>
 </template>
@@ -313,6 +337,9 @@ const pickDevice = (d) => emit('pick', 'device', d)
   opacity: 1;
 }
 
+.topo-note {
+  margin: 0;
+}
 .topo-legend {
   display: flex;
   flex-wrap: wrap;
