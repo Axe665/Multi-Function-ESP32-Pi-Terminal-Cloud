@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import struct
+import threading
 import time
 from typing import Any
 
@@ -91,26 +92,73 @@ def verify_totp(secret: str, code: str, at: int | None = None, window: int = 1) 
 
 # ---------------------------------------------------------------- 凭据
 
+CREDS_TTL = 2.0
+_creds_lock = threading.Lock()
+_creds_generation = 0
+# (monotonic_at, (env_password, env_totp), creds, has_db_row)
+_creds_cache: tuple[float, tuple[str, str], dict[str, Any] | None, bool] | None = None
+
+
+def invalidate_cache() -> None:
+    """凭据写入/直接改库后清掉短缓存，并让读库中的旧请求不能回写。"""
+    global _creds_cache, _creds_generation
+    with _creds_lock:
+        _creds_generation += 1
+        _creds_cache = None
+
+
+def _after_fork_child() -> None:
+    global _creds_lock, _creds_cache, _creds_generation, _fails
+    _creds_lock = threading.Lock()
+    _creds_cache = None
+    _creds_generation = 0
+    _fails = {}
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_child)
+
+
 def _db_row() -> dict[str, Any] | None:
     return store.get_auth_config()
 
 
-def _creds() -> dict[str, Any] | None:
-    """当前生效的凭据；None = 不需要登录。"""
-    row = _db_row()
+def _load() -> tuple[dict[str, Any] | None, bool]:
+    """当前生效的凭据 + 库里是否有那一行；None = 不需要登录。"""
+    global _creds_cache
+    key = (config.ADMIN_PASSWORD, config.ADMIN_TOTP)
+    with _creds_lock:
+        hit = _creds_cache
+        generation = _creds_generation
+        if hit and hit[1] == key and time.monotonic() - hit[0] < CREDS_TTL:
+            return (dict(hit[2]) if hit[2] is not None else None), hit[3]
+    row = store.get_auth_config()
     if row is not None:
         if not row.get("password_hash"):
-            return None                      # 设置页里显式关闭，env 不再生效
-        return {"hash": row["password_hash"], "totp": row.get("totp_secret") or "",
-                "source": "db"}
-    if config.ADMIN_PASSWORD:
-        return {"plain": config.ADMIN_PASSWORD, "totp": config.ADMIN_TOTP or "",
-                "source": "env"}
-    return None
+            creds = None                     # 设置页里显式关闭，env 不再生效
+        else:
+            creds = {"hash": row["password_hash"], "totp": row.get("totp_secret") or "",
+                     "source": "db"}
+    elif config.ADMIN_PASSWORD:
+        creds = {"plain": config.ADMIN_PASSWORD, "totp": config.ADMIN_TOTP or "",
+                 "source": "env"}
+    else:
+        creds = None
+    with _creds_lock:
+        # 读库期间有人写入/清缓存：丢弃这次旧读，别把失效后的新值覆盖回去
+        if _creds_generation == generation:
+            _creds_cache = (time.monotonic(), key,
+                            dict(creds) if creds is not None else None, row is not None)
+    return (dict(creds) if creds is not None else None), row is not None
+
+
+def _creds() -> dict[str, Any] | None:
+    """当前生效的凭据；None = 不需要登录。"""
+    return _load()[0]
 
 
 def required() -> bool:
-    return _creds() is not None
+    return _load()[0] is not None
 
 
 def _b64(raw: bytes) -> str:
@@ -157,6 +205,7 @@ def set_credentials(password: str, totp: str | None = None) -> None:
     """设置页保存。password 为空 = 关闭登录并清掉 TOTP；totp 传 None = 沿用现有密钥。"""
     if not password:
         store.set_auth_config(None, None)
+        invalidate_cache()
         store.audit("admin", "auth.disable", "admin", {})
         return
     if len(password) < MIN_PASSWORD:
@@ -166,9 +215,9 @@ def set_credentials(password: str, totp: str | None = None) -> None:
     totp = normalize_totp(totp)
     if totp and not valid_totp(totp):
         raise ValueError("TOTP 密钥不是合法的 base32")
-    store.set_auth_config(hash_password(password), totp or None)
-    # 换了密钥就把防重放的步号清零，否则新密钥会撞上旧步号
-    store.set_counter("admin_totp_step", 0)
+    # 换凭据与清零防重放步号在同一事务里，避免新旧口令之间出现重放窗口
+    store.set_auth_config(hash_password(password), totp or None, reset_totp_step=True)
+    invalidate_cache()
     store.audit("admin", "auth.update", "admin", {"totp": bool(totp)})
 
 
@@ -181,12 +230,12 @@ def new_totp() -> dict[str, str]:
 
 def config_state() -> dict[str, Any]:
     """设置页用：不返回任何密钥，只说现状。"""
-    c = _creds()
+    c, has_row = _load()
     return {
         "required": c is not None,
         "totp": bool(c and c["totp"]),
         "source": "none" if c is None else c["source"],
-        "disabled": c is None and _db_row() is not None,
+        "disabled": c is None and has_row,
     }
 
 
@@ -250,9 +299,8 @@ def login(password: str, code: str, ip: str = "") -> dict[str, Any]:
         if step is None:
             return fail("bad_totp", "动态码不正确或已过期")
         # 同一时间步只成功一次：抓到一个码也无法在 30 秒窗口里重放
-        if step <= int(store.counters().get("admin_totp_step", 0)):
+        if not store.claim_totp_step(step):
             return fail("totp_replay", "动态码已用过，等下一个再登录")
-        store.set_counter("admin_totp_step", step)
     _fails.pop(ip or "-", None)
     store.audit("admin", "auth.login", "admin", {"result": "ok", "ip": ip})
     return {"ok": True, "token": issue_session()}

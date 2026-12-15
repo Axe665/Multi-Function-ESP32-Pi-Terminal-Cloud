@@ -1,8 +1,12 @@
 """云端 API。公网上只应暴露 /ingest/edge-report 与 /health，其余仅内网。"""
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
+import os
 import re
+import threading
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -93,10 +97,10 @@ def _raw_hits(node: Any, path: str = "") -> list[str]:
             p = f"{path}.{k}" if path else k
             if k in models.RAW_KEYS and p not in ("privacy.raw",):
                 hits.append(p)
-            hits += _raw_hits(v, p)
+            hits.extend(_raw_hits(v, p))
     elif isinstance(node, list):
         for i, v in enumerate(node):
-            hits += _raw_hits(v, f"{path}[{i}]")
+            hits.extend(_raw_hits(v, f"{path}[{i}]"))
     return hits
 
 
@@ -157,16 +161,15 @@ def ingest(body: dict[str, Any], cn: str = Depends(edge_guard)) -> dict[str, Any
         raise HTTPException(422, {"code": "RAW_PAYLOAD_REJECTED",
                                   "message": "云端只接受 L2 聚合，不接受原始字段",
                                   "fields": hits[:5]})
-    # k 门槛与边一致按行丢：整份拒收会让一条低 k 桶把同批合格行一起打回
+    # k 门槛与边一致按行丢：整份拒收会让一条低 k 桶把同批合格行一起打回。
+    # 丢弃计数/审计延后到 ingest_report 的非重复事务里，重复上报不重复记账
     rows = body.get("telemetry_daily")
+    dropped = 0
     if isinstance(rows, list):
         kept = [r for r in rows if not _is_low_k(r)]
         dropped = len(rows) - len(kept)
         if dropped:
             body = {**body, "telemetry_daily": kept}
-            store.bump("suppressed_buckets", dropped)
-            store.audit("edge", "ingest.suppressed", body.get("edge_id", "?"),
-                        {"rows": dropped, "k_min": config.K_MIN})
     try:
         msg = models.EdgeReport.model_validate(body)
     except ValidationError as e:
@@ -175,14 +178,20 @@ def ingest(body: dict[str, Any], cn: str = Depends(edge_guard)) -> dict[str, Any
         raise HTTPException(422, {"code": "SCHEMA_INVALID",
                                   "errors": e.errors(include_url=False, include_context=False)[:5]})
 
-    result = store.ingest_report(msg.model_dump(by_alias=True))
-    if not result["duplicate"]:
+    counters = {
         # 这两个数字是边自报的，单独记；审计页要分开展示，不能拿来当云侧的拦截证据
-        store.bump("reported_suppressed", msg.privacy.suppressed_buckets)
-        store.bump("reported_raw_rejected", msg.privacy.raw_rejected)
-        store.bump("rows_ingested", result["rows"])
-        store.audit("edge", "ingest.accept", msg.edge_id,
-                    {"report_id": msg.report_id, "rows": result["rows"]})
+        "reported_suppressed": msg.privacy.suppressed_buckets,
+        "reported_raw_rejected": msg.privacy.raw_rejected,
+        "rows_ingested": len(msg.telemetry_daily),
+    }
+    audits: list[tuple[str, str, str, dict[str, Any]]] = []
+    if dropped:
+        counters["suppressed_buckets"] = dropped
+        audits.append(("edge", "ingest.suppressed", msg.edge_id,
+                       {"rows": dropped, "k_min": config.K_MIN}))
+    audits.append(("edge", "ingest.accept", msg.edge_id,
+                   {"report_id": msg.report_id, "rows": len(msg.telemetry_daily)}))
+    result = store.ingest_report(msg.model_dump(by_alias=True), counters=counters, audits=audits)
     return {"accepted": True, "duplicate": result["duplicate"],
             "report_id": msg.report_id, "rows": result["rows"]}
 
@@ -232,7 +241,7 @@ def overview() -> dict[str, Any]:
         top[key]["count"] += 1
     alerts_top = sorted(top.values(), key=lambda x: -x["count"])[:5]
 
-    feed = store.alert_feed(days=30)
+    feed = store.alert_feed(days=30, edges_rows=es, devices_rows=ds)
     open_alerts = [a for a in feed if a["state"] in ("pending", "acked", "muted")]
     pending_alerts = [a for a in open_alerts if a["state"] == "pending"]
     critical = sum(1 for a in pending_alerts if a["severity"] == "critical")
@@ -325,6 +334,9 @@ def unmute_alert(body: dict[str, Any]) -> dict[str, Any]:
 def edges() -> list[dict[str, Any]]:
     today = (dt.date.today() - dt.timedelta(days=6)).isoformat()
     rows = [r for r in store.daily_rows(4000) if r["day"] >= today]
+    devices_by_edge: dict[str, list[dict[str, Any]]] = {}
+    for d in store.devices():
+        devices_by_edge.setdefault(d["edge_id"], []).append(d)
     out = []
     for e in store.edges():
         erows = [r for r in rows if r["edge_id"] == e["edge_id"]]
@@ -333,7 +345,7 @@ def edges() -> list[dict[str, Any]]:
                     "days": len({r["day"] for r in erows}),
                     "metrics": metrics,
                     "k_min": min([r["k"] for r in erows] or [0]),
-                    "devices_list": [d for d in store.devices(e["edge_id"])]})
+                    "devices_list": devices_by_edge.get(e["edge_id"], [])})
     return out
 
 
@@ -391,11 +403,12 @@ def compare(metric: str, scope: str = Query(default="edges", pattern="^(edges|de
     """同一指标横向对比：多边或多设备，都以首日为 100。"""
     rollup = queue.cache_get("rollup:edges") or {}
     if scope == "devices":
+        grouped = store.series_grouped(metric, "device")
         out = []
         for d in store.devices():
             if not d.get("group_analysis", True):
                 continue
-            pts = store.series(d["edge_id"], d["device_id"], metric)
+            pts = grouped.get((d["edge_id"], d["device_id"]))
             if not pts:
                 continue
             base = pts[0]["mean"] or 1
@@ -410,10 +423,11 @@ def compare(metric: str, scope: str = Query(default="edges", pattern="^(edges|de
         return {"metric": metric, "scope": "devices", "devices": out,
                 "days": days, "rollup": {}}
 
+    grouped = store.series_grouped(metric, "edge")
     es = store.edges()
     out = []
     for e in es:
-        pts = store.series(e["edge_id"], None, metric)
+        pts = grouped.get((e["edge_id"],))
         if not pts:
             continue
         base = pts[0]["mean"] or 1
@@ -444,8 +458,115 @@ def ai_report(report_id: int) -> dict[str, Any]:
     return r
 
 
+class _Flight:
+    __slots__ = ("finished", "out", "error", "waiters")
+
+    def __init__(self) -> None:
+        self.finished = False
+        self.out: dict[str, Any] | None = None
+        # 存异常的类型/参数/消息，每个等待者各自重建实例，不共享异常对象
+        self.error: tuple[type[BaseException], tuple[Any, ...], str] | None = None
+        self.waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Future]] = []
+
+
+_flights_lock = threading.Lock()
+_flights: dict[tuple, _Flight] = {}
+
+
+def _wake_waiter(fut: asyncio.Future) -> None:
+    if not fut.done():
+        fut.set_result(None)
+
+
+def _finish_flight(key: tuple, flight: _Flight, out: dict[str, Any] | None,
+                   error: tuple[type[BaseException], tuple[Any, ...], str] | None) -> None:
+    with _flights_lock:
+        flight.out = out
+        flight.error = error
+        flight.finished = True
+        if _flights.get(key) is flight:
+            _flights.pop(key, None)
+        waiters, flight.waiters = flight.waiters, []
+    for loop, fut in waiters:
+        try:
+            loop.call_soon_threadsafe(_wake_waiter, fut)
+        except RuntimeError:  # 事件循环已关闭
+            pass
+
+
+def _run_flight(key: tuple, flight: _Flight, scope: str, scope_id: str | None,
+                task: str, mode: str | None, period: list[str] | None) -> None:
+    try:
+        out = queue.submit("generate_report", scope, scope_id, task, mode, period, wait=120)
+    except BaseException as exc:  # noqa: BLE001 —— 后台线程也要唤醒等待者
+        _finish_flight(key, flight, None, (type(exc), exc.args, str(exc)))
+        if not isinstance(exc, Exception):
+            raise
+        return
+    _finish_flight(key, flight, out, None)
+
+
+def _restore_error(snap: tuple[type[BaseException], tuple[Any, ...], str]) -> BaseException:
+    cls, args, message = snap
+    try:
+        return cls(*args)
+    except Exception:  # noqa: BLE001
+        return RuntimeError(message)
+
+
+async def _submit_report(scope: str, scope_id: str | None, task: str,
+                         mode: str | None, period: list[str] | None) -> dict[str, Any]:
+    """同参数并发请求只真正提交一次模型任务，其余等同一份结果。
+
+    提交跑在独立线程里：某个请求被取消只取消它自己的等待，不取消共享工作、
+    也不影响其他等待者。
+    """
+    key = (scope, scope_id or "", task, str(mode), tuple(period) if period else None)
+    loop = asyncio.get_running_loop()
+    waiter: asyncio.Future = loop.create_future()
+    start = False
+    with _flights_lock:
+        flight = _flights.get(key)
+        if flight is None:
+            flight = _Flight()
+            _flights[key] = flight
+            start = True
+        flight.waiters.append((loop, waiter))
+    if start:
+        threading.Thread(target=_run_flight,
+                         args=(key, flight, scope, scope_id, task, mode, period),
+                         name="ai-report", daemon=True).start()
+    try:
+        await waiter
+    except asyncio.CancelledError:
+        with _flights_lock:
+            try:
+                flight.waiters.remove((loop, waiter))
+            except ValueError:
+                pass
+        raise
+    with _flights_lock:
+        out, err = flight.out, flight.error
+    if err is not None:
+        raise _restore_error(err)
+    return out or {}
+
+
+def _after_fork_child() -> None:
+    """子进程里线程都消失了，锁必须换新的，避免继承到被持有的锁。"""
+    global _flights_lock, _flights, _gpu_lock, _gpu_cache
+    _flights_lock = threading.Lock()
+    _flights = {}
+    _gpu_lock = threading.Lock()
+    _gpu_cache = {"at": 0.0, "value": None}
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_child)
+
+
 @router.post("/ai/reports", dependencies=admin)
-def ai_generate(body: dict[str, Any]) -> dict[str, Any]:
+async def ai_generate(body: dict[str, Any]) -> dict[str, Any]:
     scope = body.get("scope", "fleet")
     if scope not in {"fleet", "edge", "device"}:
         raise HTTPException(400, "scope 只能是 fleet / edge / device")
@@ -471,7 +592,8 @@ def ai_generate(body: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(400, "period.from 不能晚于 period.to")
         period = [start.isoformat(), end.isoformat()]
     # 文档 §6.1：AI 报告在 worker 里生成。等不及就返回 job_id，前端再查。
-    out = queue.submit("generate_report", scope, scope_id, task, mode, period, wait=120)
+    # queue.submit 是阻塞的（最长 120s），丢到线程里，别占同步路由的线程池
+    out = await _submit_report(scope, scope_id, task, mode, period)
     if out["status"] == "done":
         result = dict(out["result"])
         result["content"] = ai.scrub_content(result.get("content") or {})
@@ -513,14 +635,36 @@ def privacy_audit() -> dict[str, Any]:
     }
 
 
+_gpu_cache: dict[str, Any] = {"at": 0.0, "value": None}
+_gpu_lock = threading.Lock()
+
+
+def _gpu_status() -> dict[str, Any]:
+    """nvidia-smi 子进程很贵，健康检查 60s 内复用上次结果；刷新期持锁防踩踏。"""
+    with _gpu_lock:
+        now = time.monotonic()
+        cached = _gpu_cache["value"]
+        if cached is not None and now - _gpu_cache["at"] < 60:
+            return dict(cached)
+        value = gpu.status()
+        _gpu_cache.update(at=time.monotonic(), value=value)
+        return dict(value)
+
+
 @router.get("/health")
 def health() -> dict[str, Any]:
-    counters = store.counters()
     try:
         with store.connect() as conn:
-            conn.execute("SELECT 1").fetchone()
+            row = conn.execute(
+                "SELECT (SELECT COUNT(*) FROM edges) AS edges,"
+                " (SELECT COUNT(*) FROM devices) AS devices,"
+                " COALESCE((SELECT jsonb_object_agg(key, value) FROM counters),"
+                "          '{}'::jsonb) AS counters").fetchone()
+        counters = row["counters"] if isinstance(row["counters"], dict) else {}
+        counts = {"edges": row["edges"], "devices": row["devices"]}
         db = "ok"
     except Exception:  # noqa: BLE001
+        counters, counts = {}, {"edges": 0, "devices": 0}
         db = "fail"
     return {
         "ok": db == "ok", "cloud_id": config.CLOUD_ID, "db": db,
@@ -529,9 +673,9 @@ def health() -> dict[str, Any]:
         "admin_token": "set" if config.ADMIN_TOKEN else "open",
         "ai_mode": config.AI_MODE,
         # 不再回 Ollama 地址、队列名这类内网拓扑，扫描者拿不到攻击线索
-        "gpu": gpu.status(),
+        "gpu": _gpu_status(),
         "model": ai.model_status() if config.AI_MODE == "local" else None,
-        "edges": len(store.edges()), "devices": len(store.devices()),
+        "edges": counts["edges"], "devices": counts["devices"],
         "ingested_rows": counters.get("rows_ingested", 0),
         "auth_required": auth.required(),
         "api_tokens_used": counters.get("api_tokens", 0),

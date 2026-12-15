@@ -29,7 +29,8 @@ def _scheduler_loop() -> None:
             if now - last["beat"] > 900:
                 jobs.demo_heartbeat(); last["beat"] = now
             if now - last["report"] > 1800:
-                jobs.maybe_daily_report(); last["report"] = now
+                # 进队列交给 RQ 消费，模型生成慢了也别拖住排期线程
+                queue.enqueue("maybe_daily_report"); last["report"] = now
             if now - last["prune"] > 6 * 3600:
                 jobs.prune(); last["prune"] = now
             # 每天 03:00 一次全量备份。判据用审计表，不用「距上次 20 小时」：
@@ -48,16 +49,22 @@ def _scheduler_loop() -> None:
             if not _drilled(month_start) and not _drill_tried_today(at_three):
                 jobs.run_restore_drill()
         except Exception as e:  # noqa: BLE001 —— 排期线程不能死
-            store.audit("system", "worker.schedule_error", "cloud", {"error": str(e)[:200]})
+            try:
+                store.audit("system", "worker.schedule_error", "cloud",
+                            {"error": str(e)[:200]})
+            except Exception:  # noqa: BLE001 —— Postgres 挂了也不能把排期线程带走
+                pass
         time.sleep(60)
 
 
 def main() -> None:
-    from rq import Worker
+    # SimpleWorker 不 fork：连接池/Redis 池/排期线程不会被复制进工作进程，
+    # 避免子进程继承父进程的 socket 和锁导致协议错乱或死锁
+    from rq.worker import SimpleWorker
 
     store.init_db()
     threading.Thread(target=_scheduler_loop, name="schedule", daemon=True).start()
-    worker = Worker([queue.QUEUE_NAME], connection=queue.redis_conn())
+    worker = SimpleWorker([queue.QUEUE_NAME], connection=queue.redis_conn())
     print(f"worker: 队列 {queue.QUEUE_NAME} · Redis {config.REDIS_URL}", flush=True)
     worker.work(with_scheduler=False)
 

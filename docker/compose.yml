@@ -163,8 +163,10 @@ services:
     ports:
       - "127.0.0.1:6379:6379"
     # 口令必填：以前 redis 完全无口令，同网段的任何容器都能直接读写队列与缓存
+    # volatile-lru：只淘汰带 TTL 的缓存键，保住无 TTL 的 RQ 队列/任务键；
+    # noeviction 在缓存写满时会连带让队列写入失败，allkeys-lru 又会淘汰任务
     command: ["redis-server", "--save", "60", "1", "--maxmemory", "256mb",
-              "--maxmemory-policy", "allkeys-lru", "--requirepass", "${CLOUD_REDIS_PASSWORD:?必须设置 CLOUD_REDIS_PASSWORD}"]
+              "--maxmemory-policy", "volatile-lru", "--requirepass", "${CLOUD_REDIS_PASSWORD:?必须设置 CLOUD_REDIS_PASSWORD}"]
     volumes:
       - redisdata:/data
     deploy:
