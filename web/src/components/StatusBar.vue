@@ -51,16 +51,10 @@ defineProps({
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--md-card-border);
-  border-radius: var(--md-shape-lg);
+  border: 0;
+  border-radius: var(--md-card-radius, var(--md-shape-md));
   background: var(--md-card-bg);
   grid-column: span 12;
-}
-.status--notice {
-  background: var(--md-notice-container);
-}
-.status--critical {
-  background: var(--md-critical-container);
 }
 
 .status-icon {
@@ -71,16 +65,16 @@ defineProps({
   border-radius: var(--md-shape-full);
   font: var(--md-title-medium);
   flex: none;
-  background: var(--md-primary-container);
-  color: var(--md-on-primary-container);
+  background: var(--md-ok-container);
+  color: var(--md-on-ok-container);
 }
 .status--notice .status-icon {
-  background: var(--md-notice);
-  color: var(--md-on-primary);
+  background: var(--md-notice-container);
+  color: var(--md-on-notice-container);
 }
 .status--critical .status-icon {
-  background: var(--md-critical);
-  color: var(--md-on-error);
+  background: var(--md-critical-container);
+  color: var(--md-on-critical-container);
 }
 
 .status-text {
@@ -102,7 +96,7 @@ defineProps({
 }
 .status--notice .status-sub,
 .status--critical .status-sub {
-  color: color-mix(in srgb, var(--md-on-surface) 70%, transparent);
+  color: var(--md-on-surface-variant);
 }
 
 .status-facts {

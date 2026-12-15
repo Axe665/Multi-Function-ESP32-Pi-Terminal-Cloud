@@ -4,5 +4,7 @@ const { text } = useSnack()
 </script>
 
 <template>
-  <div v-if="text" class="md-snackbar" role="status" aria-live="polite">{{ text }}</div>
+  <Transition name="md-snackbar">
+    <div v-if="text" class="md-snackbar" role="status" aria-live="polite">{{ text }}</div>
+  </Transition>
 </template>

@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
 import { useTheme } from '../lib/theme'
 import EmptyState from './EmptyState.vue'
@@ -14,12 +14,24 @@ const props = defineProps({
   empty: { type: Boolean, default: false },
   emptyText: { type: String, default: '暂无数据' },
   emptyHint: { type: String, default: '' },
+  // 兼容 :on-click="fn" 写法；也支持 @click 事件
+  onClick: { type: Function, default: null },
 })
+const emit = defineEmits(['click'])
 
 const host = ref(null)
 const { theme } = useTheme()
 let chart = null
 let observer = null
+
+// 小图（140–160px）里的空状态按紧凑版排版，别把提示挤成两行。
+const compactEmpty = computed(() => {
+  const m = /^(\d+)px$/.exec(props.height)
+  return Boolean(m) && Number(m[1]) <= 160
+})
+
+const reduceMotion = () =>
+  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
 function apply() {
   if (!chart) return
@@ -28,29 +40,42 @@ function apply() {
     return
   }
   const base = props.option || {}
-  // tooltip 是 ECharts 自己画的，不读 CSS 变量；色值仍从 token 取，保持一处来源
+  // tooltip 是 ECharts 自己画的，不读 CSS 变量；色值、圆角、阴影、字体都从 token 取
   const css = getComputedStyle(document.documentElement)
   const token = (name, fallback) => css.getPropertyValue(name).trim() || fallback
   const option = base.tooltip
     ? {
         ...base,
         tooltip: {
-          backgroundColor: token('--md-surface-container-high', '#1e1e1e'),
-          borderColor: token('--md-outline-variant', '#3a3a3a'),
+          backgroundColor: token('--md-surface-container-high', '#e6e9df'),
+          borderColor: token('--md-outline-variant', '#c3c8bb'),
           borderWidth: 1,
           padding: [8, 12],
           confine: true,
-          textStyle: { fontSize: 12, color: token('--md-on-surface', '#eaeaea'), lineHeight: 20 },
-          extraCssText: 'border-radius: 10px; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);',
+          className: 'md-chart-tooltip',
+          textStyle: {
+            fontSize: 12,
+            fontFamily: token('--md-font', 'Roboto, sans-serif'),
+            color: token('--md-on-surface', '#1a1c18'),
+            lineHeight: 18,
+          },
+          extraCssText: `border-radius:${token('--md-shape-sm', '8px')};box-shadow:${token('--md-elev-2', '0 2px 6px rgba(0,0,0,.15)')};`,
           ...base.tooltip,
         },
       }
     : base
-  chart.setOption({ backgroundColor: 'transparent', ...option }, { notMerge: !props.merge })
+  chart.setOption(
+    { backgroundColor: 'transparent', ...option, animation: reduceMotion() ? false : (option.animation ?? true) },
+    { notMerge: !props.merge },
+  )
 }
 
 onMounted(() => {
   chart = echarts.init(host.value, null, { renderer: 'canvas' })
+  chart.on('click', (params) => {
+    emit('click', params)
+    props.onClick?.(params)
+  })
   apply()
   observer = new ResizeObserver(() => chart && chart.resize())
   observer.observe(host.value)
@@ -74,6 +99,7 @@ onBeforeUnmount(() => {
       class="chart-empty"
       :title="emptyText"
       :hint="emptyHint"
+      :compact="compactEmpty"
     />
   </div>
 </template>

@@ -3,7 +3,12 @@ import vue from '@vitejs/plugin-vue'
 
 // 开发时把 /api 代理到本机的 ingest/api 服务，生产由 Caddy 反代
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue({
+      // @material/web 是原生自定义元素，Vue 不要按组件解析它
+      template: { compilerOptions: { isCustomElement: (tag) => tag.startsWith('md-') } },
+    }),
+  ],
   server: {
     port: 5173,
     proxy: {

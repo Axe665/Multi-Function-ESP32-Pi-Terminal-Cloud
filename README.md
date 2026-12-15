@@ -16,7 +16,7 @@
 ![管理员登录](docs/screenshots/login-dark.png)
 
 截图按 1900×1040 截；亮色是默认，暗色走 `[data-theme="dark"]`，首次打开跟随系统。
-总览在 1900×1040 下整屏不滚动（`web/tests/smoke.mjs` 会拦）。
+页面按标准 M3 宽松密度自然纵向滚动；1024px 起桌面可用，smoke 检查顶栏、关键区块、控制台无报错与 1024/1900 下无横向溢出。
 
 ## 边、云两仓的分工
 
@@ -45,7 +45,7 @@
 
 ## 每个页面回答一个问题
 
-前端与边仓同一套：Vue 3 + Vite + ECharts，自写 Material 3 token，亮色默认，侧栏左下角可切暗色；ECharts 与拓扑缩略图跟随换主题。
+前端与边仓同一套：Vue 3 + Vite + ECharts，Material 3 token + `@material/web` 标准控件 + 自写 Expressive 外壳；亮色默认，顶栏右上角可切暗色，ECharts 与拓扑跟随换主题；标准宽松密度，页面自然滚动，1024px 起桌面可用。
 
 | 页面 | 它回答的问题 | 关键内容 |
 |---|---|---|
@@ -78,7 +78,7 @@ docker compose -f docker/compose.yml up -d postgres redis
 
 ```bash
 cd web && npm install && npm run dev     # http://127.0.0.1:5173，/api 代理到 https://localhost
-node tests/smoke.mjs http://127.0.0.1:5173   # 逐页冒烟：顶栏、区块、控制台、整屏不滚动
+node tests/smoke.mjs http://127.0.0.1:5173   # 逐页冒烟：顶栏、区块、控制台、1024/1900 无横向溢出
 python3 scripts/icons.py                 # 加了新图标才跑：重抽子集字体 + 名字表
 ```
 

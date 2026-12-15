@@ -6,7 +6,7 @@ defineProps({ sub: { type: String, default: '' } })
 <template>
   <div class="lead">
     <p v-if="sub" class="sub">{{ sub }}</p>
-    <div class="actions"><slot /></div>
+    <div v-if="$slots.default" class="actions"><slot /></div>
   </div>
 </template>
 
@@ -17,7 +17,7 @@ defineProps({ sub: { type: String, default: '' } })
   justify-content: space-between;
   gap: var(--space-4);
   max-width: var(--content-max);
-  margin: 0 auto var(--space-4);
+  margin: 0 auto var(--space-5);
   flex-wrap: wrap;
 }
 .sub {
