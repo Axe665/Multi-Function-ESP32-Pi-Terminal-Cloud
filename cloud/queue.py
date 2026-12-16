@@ -45,18 +45,25 @@ def _pool(decode_responses: bool, socket_timeout: float | None) -> Any:
         pool = _pools.get(key)
         if pool is None:
             from redis import ConnectionPool
+            # 显式传 socket_timeout（包括 None）：redis-py 8 的 Connection 默认是
+            # DEFAULT_SOCKET_TIMEOUT=5 秒，省略参数会退回 5 秒，把 RQ 3.0 用
+            # XREAD BLOCK 等结果的 120 秒截断（api 报 500、worker 其实成功）。
             kwargs: dict[str, Any] = {"decode_responses": decode_responses,
-                                      "socket_connect_timeout": CONNECT_TIMEOUT}
-            if socket_timeout is not None:
-                kwargs["socket_timeout"] = socket_timeout
+                                      "socket_connect_timeout": CONNECT_TIMEOUT,
+                                      "socket_timeout": socket_timeout}
             pool = ConnectionPool.from_url(config.REDIS_URL, **kwargs)
             _pools[key] = pool
         return pool
 
 
 def redis_conn():
-    """队列用的连接。必须是二进制模式（RQ 存的是 pickle），
-    也不要设 socket_timeout —— 阻塞出队会等更久。"""
+    """队列用的连接。必须是二进制模式（RQ 存的是 pickle）。
+
+    socket_timeout 要显式写 None：redis-py 8 的 Connection 默认参数是
+    DEFAULT_SOCKET_TIMEOUT=5 秒，而 RQ 3.0 的 latest_result() 用
+    XREAD BLOCK（最长 120 秒）等任务结果，会被这 5 秒截断——api 侧
+    收到 redis TimeoutError 回 500，worker 那边任务其实照常跑完。
+    """
     from redis import Redis
     return Redis(connection_pool=_pool(False, None))
 
