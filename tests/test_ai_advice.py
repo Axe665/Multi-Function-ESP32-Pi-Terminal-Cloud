@@ -153,10 +153,23 @@ class RouteTest(unittest.TestCase):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 
+        # discover 顺序里 tests.test_ai 先跑，它把 CLOUD_AI_MODE 设成了 rules；
+        # 这组用例断言的是 local 模式下的分支，固定成 local 并在清理时恢复。
+        # EDGE_TOKEN 同理：CI 不带该环境变量，给个测试值让鉴权用例真正跑到；
+        # DEMO_OPEN 会被其它测试模块在 import 时改成 True（test_ingest.py 顶层），
+        # 那样 edge_guard 会直接放行，鉴权用例就测不到 403 了。
+        self._saved = (config.AI_MODE, config.EDGE_TOKEN, config.DEMO_OPEN)
+        config.AI_MODE = "local"
+        config.EDGE_TOKEN = "test-token"
+        config.DEMO_OPEN = False
+        self.addCleanup(self._restore)
         app = FastAPI()
         app.include_router(api.router)
         self.client = TestClient(app)
         self.token = config.EDGE_TOKEN
+
+    def _restore(self):
+        config.AI_MODE, config.EDGE_TOKEN, config.DEMO_OPEN = self._saved
 
     def _post(self, body, token=None):
         headers = {"Authorization": f"Bearer {token if token is not None else self.token}"}
