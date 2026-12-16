@@ -12,6 +12,9 @@
 http://:8088 {
 	# 本地模型的调试入口放这里：8088 只绑 127.0.0.1，443 上不再有免鉴权分支
 	handle /ollama/* {
+		# 不剥前缀的话反代会把 /ollama/api/tags 原样转给 ollama，那边只认
+		# /api/tags，结果一律 404
+		uri strip_prefix /ollama
 		reverse_proxy ollama:11434
 	}
 	handle /api/* {
@@ -68,6 +71,15 @@ http://:8088 {
 		}
 		reverse_proxy api:8002 {
 			# 证书链已由上面的 client_auth 验过，CN 才是可信的边身份
+			header_up X-Client-CN {http.request.tls.client.subject}
+		}
+	}
+	# §4.3-3 / §4.5：边把 L1-out 趋势发来写一句话建议（仅内网 + mTLS 边证书）
+	handle /api/v1/ai/advice {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy api:8002 {
 			header_up X-Client-CN {http.request.tls.client.subject}
 		}
 	}

@@ -69,10 +69,6 @@ def main() -> None:
     worker.work(with_scheduler=False)
 
 
-if __name__ == "__main__":
-    main()
-
-
 def _encrypt_due(at_three: float) -> bool:
     """加密副本到期了没：周日，或上一次成功已经超过一周（上次失败过就得补）。"""
     if dt.date.today().weekday() == 6:
@@ -103,3 +99,10 @@ def _drill_tried_today(at_three: float) -> bool:
     since = int(at_three * 1000)
     return (store.audit_since("backup.drill", since)
             or store.audit_since("backup.drill_fail", since))
+
+
+# 入口必须放在所有函数定义之后：`python -m cloud.worker` 会在模块命名空间
+# 里先执行 main()，排期线程随即调用 _encrypt_due 等函数；定义写在 main()
+# 调用之后时，那几行还没执行到，线程每 60 秒抛一次 NameError。
+if __name__ == "__main__":
+    main()

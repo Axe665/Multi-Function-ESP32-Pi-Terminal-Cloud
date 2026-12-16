@@ -905,6 +905,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/ai/advice:
+    post:
+      summary: Ai Advice
+      description: '边 → 云：为一条 L1-out 脱敏趋势写一句建议（方案 §4.3-3 / §4.5）。
+
+
+        调用方是边，不是管理员：走 8443 的 mTLS（CN 可信）或 EDGE_TOKEN。
+
+        L1-out 只进本地 Ollama（§6.3）：模式 A 一律拒绝，避免 L1 出门。
+
+        生成或校验失败返回 503，边据此回退规则模板，端再回退本地建议。'
+      operationId: ai_advice_api_v1_ai_advice_post
+      parameters:
+      - name: authorization
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Authorization
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Ai Advice Api V1 Ai Advice Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/privacy/audit:
     get:
       summary: Privacy Audit

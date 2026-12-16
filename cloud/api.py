@@ -603,6 +603,51 @@ async def ai_generate(body: dict[str, Any]) -> dict[str, Any]:
     return {"queued": True, "job_id": out["job_id"], "scope": scope, "task": task}
 
 
+@router.post("/ai/advice")
+def ai_advice(body: dict[str, Any], request: Request,
+              authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    """边 → 云：为一条 L1-out 脱敏趋势写一句建议（方案 §4.3-3 / §4.5）。
+
+    调用方是边，不是管理员：走 8443 的 mTLS（CN 可信）或 EDGE_TOKEN。
+    L1-out 只进本地 Ollama（§6.3）：模式 A 一律拒绝，避免 L1 出门。
+    生成或校验失败返回 503，边据此回退规则模板，端再回退本地建议。
+    """
+    edge_cn = edge_guard(request, authorization)
+    if config.AI_MODE != "local":
+        store.audit("edge", "ai.advice.reject", "mode",
+                    {"ai_mode": config.AI_MODE, "code": "AI_MODE_NOT_LOCAL"})
+        raise HTTPException(409, {"code": "AI_MODE_NOT_LOCAL",
+                                  "message": "L1-out 只进本地模型；模式 A 不接收 L1"})
+    hits = _raw_hits(body)
+    if hits:
+        store.bump("raw_rejected_local")
+        store.audit("edge", "ai.advice.reject", str(body.get("request_id") or "?"),
+                    {"fields": hits[:5], "code": "RAW_PAYLOAD_REJECTED"})
+        raise HTTPException(422, {"code": "RAW_PAYLOAD_REJECTED",
+                                  "message": "L1-out 请求体里不允许出现原始字段",
+                                  "fields": hits[:5]})
+    try:
+        req = models.ModelRequest.model_validate(body)
+    except ValidationError as e:
+        store.audit("edge", "ai.advice.reject", str(body.get("request_id") or "?"),
+                    {"code": "SCHEMA_INVALID",
+                     "errors": e.errors(include_url=False, include_context=False)[:3]})
+        raise HTTPException(422, {
+            "code": "SCHEMA_INVALID",
+            "errors": e.errors(include_url=False, include_context=False)[:5]})
+
+    out = ai.advice(req.model_dump(by_alias=True))
+    if not out:
+        store.audit("edge", "ai.advice", req.request_id, {"result": "fallback"})
+        raise HTTPException(503, {"code": "ADVICE_UNAVAILABLE",
+                                  "message": "模型不可用或输出未通过校验，请回退规则模板"})
+    store.audit("edge", "ai.advice", req.request_id,
+                {"items": len(out["items"]), "model": out.get("model"),
+                 "edge": edge_cn or "token"})
+    out["request_id"] = req.request_id
+    return out
+
+
 # ---------------------------------------------------------------- 隐私审计
 
 @router.get("/privacy/audit", dependencies=admin)
