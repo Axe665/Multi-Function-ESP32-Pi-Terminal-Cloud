@@ -116,3 +116,31 @@ class AiReportContent(Strict):
     findings: list[Finding] = Field(default_factory=list, max_length=8)
     actions: list[str] = Field(default_factory=list, max_length=5)
     confidence: Literal["high", "low"] = "high"
+
+
+class ModelMetric(Strict):
+    """orpi.model.request.v1 的单条指标（端仓 contracts/model/request.v1.json）。
+
+    白名单只到 n/mean/slope/z：没有 min/max/subject/原始序列，边和云都按这份
+    定义验；多一个字段就是 422。
+    """
+
+    metric: str = Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$", max_length=128)
+    window_ms: int = Field(ge=300000, le=86400000, multiple_of=300000)
+    n: int = Field(ge=1)
+    mean: float
+    slope: float
+    z: float
+
+
+class ModelRequest(Strict):
+    """端 → 边 → 云的 L1-out 趋势请求（方案 §4.5 model API）。"""
+
+    schema_: str = Field(default="orpi.model.request.v1", alias="schema")
+    request_id: str = Field(
+        pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+    task: Literal["trend_advice"] = "trend_advice"
+    data_class: Literal["L1-out"] = "L1-out"
+    metrics: list[ModelMetric] = Field(min_length=1, max_length=64)
+    locale: str = Field(pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", max_length=32)
+    max_tokens: int = Field(ge=1, le=1024)

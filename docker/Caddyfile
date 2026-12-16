@@ -71,6 +71,15 @@ http://:8088 {
 			header_up X-Client-CN {http.request.tls.client.subject}
 		}
 	}
+	# §4.3-3 / §4.5：边把 L1-out 趋势发来写一句话建议（仅内网 + mTLS 边证书）
+	handle /api/v1/ai/advice {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy api:8002 {
+			header_up X-Client-CN {http.request.tls.client.subject}
+		}
+	}
 	handle /api/v1/health {
 		reverse_proxy api:8002
 	}
