@@ -5,6 +5,12 @@
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BASE=${PUBLIC_BASE:-https://localhost:8443}
+# 443 在 compose 里绑的是 CLOUD_BIND_ADDR（默认 CLOUD_LAN_IP），按 localhost 连不到。
+# 没显式给 INNER_BASE 时从 docker/.env 取内网 IP。
+if [ -z "${INNER_BASE:-}" ] && [ -f "$ROOT/docker/.env" ]; then
+  LAN=$(sed -n 's/^CLOUD_LAN_IP=//p' "$ROOT/docker/.env" | tr -d '"' | head -1)
+  [ -n "$LAN" ] && INNER_BASE="https://$LAN"
+fi
 INNER=${INNER_BASE:-https://localhost}
 CA=$ROOT/docker/certs/cloud-ca.crt
 CERT=$ROOT/docker/certs/edge.crt
@@ -25,10 +31,12 @@ done
 c=$(code "${mtls[@]}" "$BASE/api/v1/health")
 [ "$c" = "200" ] && ok "健康检查可达（200）" || bad "健康检查返回 $c"
 
-# 白名单里的上报路由：令牌/载荷由 api 判，Caddy 不该自己回 403
-c=$(code "${mtls[@]}" -X POST -H 'content-type: application/json' -d '{}' \
-    "$BASE/api/v1/ingest/edge-report")
-if [ "$c" = "403" ] || grep -q "not exposed" "$BODY"; then
+# 白名单里的上报路由：令牌/载荷由 api 判，Caddy 不该自己回 403。
+# 带上与边证书 CN 一致的 edge_id，否则 api 会以「证书 CN 与 edge_id 不一致」回 403，
+# 那是 api 的判定，不是 Caddy 拦下来的——只看 body 有没有「not exposed」。
+c=$(code "${mtls[@]}" -X POST -H 'content-type: application/json' \
+    -d '{"edge_id":"edge-lab-01"}' "$BASE/api/v1/ingest/edge-report")
+if grep -q "not exposed" "$BODY"; then
   bad "上报路由被挡在 Caddy（$c）"
 else
   ok "上报路由可达，交给 api 判令牌与载荷（$c）"

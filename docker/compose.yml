@@ -51,9 +51,10 @@ services:
       # {$CLOUD_LAN_IP} 展开成空，按 IP 访问会在 TLS 握手阶段被拒
       CLOUD_DOMAIN: ${CLOUD_DOMAIN:-localhost}
       CLOUD_LAN_IP: ${CLOUD_LAN_IP:-}
+      CLOUD_EXTRA_HOSTS: ${CLOUD_EXTRA_HOSTS:-cloud.local}
     ports:
-      # 管理台只在内网：绑到 LAN 网卡，避免 0.0.0.0 被端口转发出去
-      - "${CLOUD_LAN_IP:-0.0.0.0}:443:443"
+      # 默认按 CLOUD_LAN_IP 绑内网；DHCP 换网段时可用 CLOUD_BIND_ADDR=0.0.0.0 覆盖
+      - "${CLOUD_BIND_ADDR:-${CLOUD_LAN_IP:-0.0.0.0}}:443:443"
       - "80:80"
       - "8443:8443"   # 边 → 云的 mTLS 入口
       - "127.0.0.1:8088:8088"   # 本机明文入口，调试与截图用
@@ -181,12 +182,18 @@ services:
     profiles: ["ai"]
     image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
     container_name: mt-ollama
-    restart: unless-stopped
+    restart: ${OLLAMA_RESTART:-unless-stopped}
+    ports:
+      # 只给宿主侧用（DSH 的本地模型入口）；默认只绑回环
+      - "${OLLAMA_BIND:-127.0.0.1}:${OLLAMA_PORT:-11434}:11434"
     environment:
       # 文档 §6.3：并发 1，避免几份报告同时挤显存
       OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_HOST: "0.0.0.0:11434"
+      OLLAMA_KEEP_ALIVE: "${OLLAMA_KEEP_ALIVE:-30m}"
+      OLLAMA_FLASH_ATTENTION: "${OLLAMA_FLASH_ATTENTION:-1}"
     volumes:
-      - ollama_models:/root/.ollama
+      - ${OLLAMA_MODELS_HOST_DIR:-ollama_models}:/root/.ollama
     deploy:
       resources:
         limits:
