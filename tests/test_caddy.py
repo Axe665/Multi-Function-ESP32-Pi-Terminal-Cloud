@@ -27,6 +27,22 @@ def _block(text: str, header: str) -> str:
     raise AssertionError(f"Caddyfile 里找不到这个块：{header}")
 
 
+def _site_block(text: str) -> str:
+    """取出 443 站点块；站点地址允许带 CLOUD_EXTRA_HOSTS 等额外主机名。"""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if ("{$CLOUD_DOMAIN:localhost}" in line
+                and "{$CLOUD_LAN_IP}" in line
+                and line.rstrip().endswith("{")):
+            depth, out = 0, []
+            for line2 in lines[i:]:
+                out.append(line2)
+                depth += line2.count("{") - line2.count("}")
+                if depth == 0 and len(out) > 1:
+                    return "\n".join(out)
+    raise AssertionError("Caddyfile 里找不到 443 站点块")
+
+
 class CaddyTrustBoundaryTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -34,7 +50,7 @@ class CaddyTrustBoundaryTest(unittest.TestCase):
 
     def test_ingest_is_refused_on_the_plain_tls_listener(self):
         """443 没有 client_auth，必须显式拒绝摄取，不能落进 /api/* 的兜底。"""
-        block = _block(self.text, "{$CLOUD_DOMAIN:localhost} {$CLOUD_LAN_IP} {")
+        block = _site_block(self.text)
         # 看指令本身，不看注释（注释里也提到这个词）
         self.assertIsNone(re.search(r"^\s*client_auth\s*\{", block, re.M),
                           "443 监听不该要求客户端证书，所以更不能放摄取进来")
@@ -47,7 +63,7 @@ class CaddyTrustBoundaryTest(unittest.TestCase):
 
     def test_plain_listener_clears_the_cn_header(self):
         """兜底：即使以后有人加了信 CN 的接口，443 也不许把这个头传上去。"""
-        block = _block(self.text, "{$CLOUD_DOMAIN:localhost} {$CLOUD_LAN_IP} {")
+        block = _site_block(self.text)
         self.assertRegex(block, r'header_up\s+X-Client-CN\s+(""|\'\')')
 
     def test_mtls_listener_sets_the_cn_header(self):

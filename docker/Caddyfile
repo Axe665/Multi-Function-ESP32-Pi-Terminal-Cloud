@@ -27,7 +27,8 @@ http://:8088 {
 
 # 域名与内网 IP 都算这个站点的地址。只写域名时，按 IP 访问会在 TLS 握手
 # 阶段就被拒（no certificate available for SNI），管理台上不去。
-{$CLOUD_DOMAIN:localhost} {$CLOUD_LAN_IP} {
+# 额外主机名（如 mDNS 别名）由 CLOUD_EXTRA_HOSTS 注入，默认 cloud.local。
+{$CLOUD_DOMAIN:localhost} {$CLOUD_LAN_IP} {$CLOUD_EXTRA_HOSTS:cloud.local} {
 	tls /certs/cloud.crt /certs/cloud.key
 
 	# Ollama 只在 8088（127.0.0.1）上开放，443 明确拒绝，别落到前端兜底里

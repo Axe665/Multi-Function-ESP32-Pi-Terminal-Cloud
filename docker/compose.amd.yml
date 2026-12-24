@@ -1,13 +1,19 @@
 # AMD 覆盖：docker compose -f compose.yml -f compose.amd.yml --profile ai up -d
 # 需要宿主机装好 ROCm 驱动；Ollama 镜像自带 ROCm 运行时。
-# 不被 ROCm 官方支持的卡可以设 HSA_OVERRIDE_GFX_VERSION（例如 10.3.0）。
+# 通用 RDNA 适配：
+#   - 镜像默认用 ROCm 版，可用 OLLAMA_IMAGE 覆盖。
+#   - group_add 用数字 GID，避免 ollama 镜像里没有 render 组名；
+#     默认 44/992（Debian/Ubuntu 常见值），可用 OLLAMA_VIDEO_GID/OLLAMA_RENDER_GID 覆盖。
+#   - 官方不支持的卡设 HSA_OVERRIDE_GFX_VERSION，例如 RDNA3 gfx1101 用 11.0.1；
+#     留空则由 ROCm 自动识别。
 services:
   ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:rocm}
     devices:
       - /dev/kfd
       - /dev/dri
     group_add:
-      - video
-      - render
+      - "${OLLAMA_VIDEO_GID:-44}"
+      - "${OLLAMA_RENDER_GID:-992}"
     environment:
       HSA_OVERRIDE_GFX_VERSION: ${HSA_OVERRIDE_GFX_VERSION:-}
